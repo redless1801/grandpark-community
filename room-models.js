@@ -408,34 +408,132 @@ function shoeCabinet(parent, w, d, palette, model, finish) {
   }
 }
 
-function stool(parent, w, d, material, palette, model, finish) {
-  const plastic = model.shape === 'plastic' || model.shape === 'child-chair';
-  const backed = ['backed', 'child-chair'].includes(model.shape);
-  const animal = model.shape === 'animal';
-  const height = model.height ? metres(model.height) : backed ? .48 : .31;
-  const seat = backed ? height * .58 : height;
-  const legs = plastic || backed || animal ? 4 : 3;
-  if (animal) {
-    addEllipsoid(parent, material, 0, seat * .72, 0, w * .47, seat * .27, d * .34);
-    const head = addEllipsoid(parent, material, 0, seat * .78, -d * .32, w * .25, seat * .24, d * .19);
-    for (const x of [-1, 1]) addEllipsoid(parent, material, x * w * .17, head.position.y + seat * .17, -d * .32, w * .09, seat * .13, d * .075);
-  } else if (backed) {
-    addBox(parent, material, 0, seat, 0, w * .93, .043, d * .90);
-    addBox(parent, material, 0, (seat + height) / 2, d * .39, w * .75, height - seat, .035);
-  } else {
-    roundTop(parent, material, w, d, seat * .20, seat * .9);
+function upholsteryMaterial(color, fleece) {
+  const noise = seededNoise(51);
+  const map = texture(128, 128, (ctx, width, height) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, width, height);
+    for (let i = 0; i < 1600; i++) {
+      const x = noise() * width;
+      const y = noise() * height;
+      ctx.fillStyle = i % 2 ? 'rgba(255,248,238,.22)' : 'rgba(60,40,32,.13)';
+      if (fleece) {
+        ctx.beginPath();
+        ctx.arc(x, y, .65 + noise() * 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(x, y, i % 3 ? .6 : 2.8, i % 3 ? 2.8 : .6);
+      }
+    }
+  });
+  return new THREE.MeshStandardMaterial({ map, roughness: .96 });
+}
+
+function stoolLegs(parent, w, d, height, material, rounded, count = 4) {
+  for (let i = 0; i < count; i++) {
+    const angle = 2 * Math.PI * (i / count + .125);
+    const x = Math.cos(angle);
+    const z = Math.sin(angle);
+    const top = new THREE.Vector3(x * w * .35, height, z * d * .35);
+    const base = new THREE.Vector3(x * w * .44, 0, z * d * .44);
+    const direction = top.clone().sub(base);
+    const radius = Math.min(w, d) * (rounded ? .098 : .055);
+    const leg = rounded
+      ? new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * .72, direction.length(), 16), material)
+      : new THREE.Mesh(new THREE.BoxGeometry(radius * 2, direction.length(), radius * 2), material);
+    leg.position.copy(top).lerp(base, .5);
+    leg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    leg.name = 'stool-leg';
+    parent.add(leg);
   }
-  for (let i = 0; i < legs; i++) {
-    const a = Math.PI * 2 * (i / legs + .125);
-    const legHeight = seat * (animal ? .52 : .87);
-    const x = Math.cos(a);
-    const z = Math.sin(a);
-    if (plastic) {
-      const leg = addEllipsoid(parent, material, x * w * .30, legHeight / 2, z * d * .30, w * .11, legHeight * .58, d * .11);
-      leg.rotation.z = -x * .19;
-      leg.rotation.x = z * .19;
-    } else {
-      addBox(parent, finish || palette.edge, x * w * .34, legHeight / 2, z * d * .31, .037, legHeight, .037);
+}
+
+function animalStool(parent, w, d, height, coat, legs, fleece) {
+  const bodyBottom = height * (fleece ? .28 : .34);
+  const bodyHeight = height * (fleece ? .60 : .55);
+  stoolLegs(parent, w, d * .72, bodyBottom + .028, legs, true);
+  addEllipsoid(parent, coat, 0, bodyBottom + bodyHeight / 2, d * .08,
+    w * .48, bodyHeight / 2, d * .38).name = 'animal-body';
+  const headY = height * (fleece ? .76 : .72);
+  addEllipsoid(parent, coat, 0, headY, -d * .30, w * .23, height * .22, d * .19).name = 'animal-head';
+  const eyes = solid('#353237');
+  for (const side of [-1, 1]) {
+    const ear = addEllipsoid(parent, coat, side * w * .22, headY + height * .13, -d * .31,
+      w * .082, height * (fleece ? .085 : .112), d * .063);
+    ear.rotation.z = side * (fleece ? .8 : .32);
+    addEllipsoid(parent, eyes, side * w * .097, headY + height * .025, -d * .46, w * .022, height * .023, d * .011);
+  }
+}
+
+function childChair(parent, w, d, height, seat, material, plastic) {
+  const thickness = Math.min(.026, seat * .16);
+  addBox(parent, material, 0, seat - thickness / 2, 0, w * .85, thickness, d * .84).name = 'chair-seat';
+  stoolLegs(parent, w, d, seat - thickness, material, plastic);
+  const backHeight = height - seat;
+  const width = w * .79;
+  const silhouette = new THREE.Shape();
+  silhouette.moveTo(-width * .44, 0);
+  silhouette.lineTo(width * .44, 0);
+  silhouette.quadraticCurveTo(width * .53, backHeight * .72, width / 2, backHeight * .82);
+  silhouette.quadraticCurveTo(width * .40, backHeight, 0, backHeight);
+  silhouette.quadraticCurveTo(-width * .40, backHeight, -width / 2, backHeight * .82);
+  silhouette.quadraticCurveTo(-width * .53, backHeight * .72, -width * .44, 0);
+  const back = new THREE.Mesh(new THREE.ExtrudeGeometry(silhouette, { depth: thickness * .74, bevelEnabled: false }), material);
+  back.name = 'arched-chair-back';
+  back.position.set(0, seat, d * .31);
+  back.rotation.x = .11;
+  parent.add(back);
+}
+
+function backedStool(parent, w, d, height, seat, surface, legs, outline) {
+  const thickness = Math.min(.033, seat * .16);
+  const seatY = seat - thickness / 2;
+  const cushion = outline === 'round' ? roundTop(parent, surface, w, d, thickness, seatY)
+    : addBox(parent, surface, 0, seatY, 0, w * .97, thickness, d * .95);
+  cushion.name = 'stool-seat';
+  stoolLegs(parent, w, d, seat - thickness, legs, false);
+  const backHeight = height - seat;
+  const post = Math.min(.028, w * .09);
+  for (const x of [-w * .34, w * .34]) {
+    addBox(parent, legs, x, seat + backHeight / 2, d * .36, post, backHeight, post);
+  }
+  addBox(parent, surface, 0, height - backHeight * .15, d * .36, w * .88, backHeight * .30, post).name = 'stool-back-rail';
+}
+
+function stool(parent, w, d, type, palette, model, finish) {
+  const color = model.color || type.color;
+  const upholstered = ['fleece', 'fabric'].includes(model.material);
+  const plastic = model.material === 'plastic';
+  const surface = finish || (upholstered ? upholsteryMaterial(color, model.material === 'fleece')
+    : model.material === 'wood' ? woodMaterial(color) : solid(color, plastic ? .57 : .75));
+  const legs = finish || (upholstered || !model.material ? palette.edge : surface);
+  const height = metres(model.height || 31);
+  const seat = Math.min(height * .92, metres(model.seatHeight ?? (model.height || 31) * .56));
+  switch (model.shape) {
+    case 'animal':
+      animalStool(parent, w, d, height, surface, legs, model.material === 'fleece');
+      break;
+    case 'child-chair':
+      childChair(parent, w, d, height, seat, surface, plastic);
+      break;
+    case 'backed':
+      backedStool(parent, w, d, height, seat, surface, legs, model.seatOutline);
+      break;
+    case 'pouf':
+      if (model.seatOutline === 'rectangle') {
+        addBox(parent, surface, 0, height / 2, 0, w, height, d);
+      } else {
+        roundTop(parent, surface, w, d, height * .85, height * .425);
+        addEllipsoid(parent, surface, 0, height * .83, 0, w * .498, height * .17, d * .498);
+      }
+      break;
+    default: {
+      const thickness = height * (plastic ? .16 : upholstered ? .28 : .18);
+      const seatY = height - thickness / 2;
+      const cushion = model.seatOutline === 'rectangle' ? addBox(parent, surface, 0, seatY, 0, w, thickness, d)
+        : roundTop(parent, surface, w, d, thickness, seatY);
+      cushion.name = 'stool-seat';
+      stoolLegs(parent, w, d, height - thickness, legs, plastic, model.shape ? 4 : 3);
     }
   }
 }
@@ -478,7 +576,7 @@ export function buildFurniture(item, type, model = {}) {
     const back = addEllipsoid(local, cushion, 0, height * .55, d * .18, w * .40, height * .45, d * .30);
     back.rotation.x = .27;
   }
-  if (item.kind === 'stool') stool(local, w, d, finish || solid(model.color || type.color), palette, model, finish);
+  if (item.kind === 'stool') stool(local, w, d, type, palette, model, finish);
   const used = new Set();
   local.traverse((object) => { if (object.material) used.add(object.material); });
   for (const mat of Object.values(palette)) {

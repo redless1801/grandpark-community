@@ -35,8 +35,6 @@ const modelsByProduct = {
   'ikea-bissa': { color: '#f0efeb', height: 93 },
   'yogibo-lounger': { color: '#c47991', height: 60 },
   'yogibo-zoola': { color: '#a5a52b', height: 60 },
-  'ikea-mammut': { color: '#86c495', shape: 'plastic' },
-  'ikea-mammut-pink': { color: '#e796b4', shape: 'plastic' },
   'desker-four': { color: '#e3ded3', height: 72, shape: 'power', frame: '#dedbd2' },
   'desker-oval': { color: '#e5e0d5', shape: 'oval', frame: '#dedbd2' },
   'bestuhl-pilo': { color: '#696458', shape: 'power' },
@@ -44,14 +42,101 @@ const modelsByProduct = {
   'gaggum-light2': { color: '#a45f3c', shape: 'carrel' },
   'gaggum-light1': { color: '#a45f3c', shape: 'carrel' },
   'coupang-1': { w: 60, height: 62 },
-  'coupang-4': { shape: 'animal' },
-  'coupang-5': { shape: 'animal' },
   'coupang-lemon-tree': { shape: 'oval' },
   'coupang-h320': { height: 32 },
-  'coupang-isofa-ach100': { shape: 'child-chair' },
-  'coupang-senorkim-stool': { shape: 'backed' },
   'coupang-meraka': { height: 62 },
 };
+
+const otherFurnitureStyles = {
+  animal: { label: '동물형 스툴', material: 'fabric', color: '#af8c70', height: 32 },
+  'child-chair': { label: '유아 등받이 의자', material: 'plastic', color: '#adc0cd', height: 50 },
+  backed: { label: '등받이 스툴', color: '#cca678', height: 50 },
+  pouf: { label: '쿠션형 스툴', material: 'fabric', color: '#c8b9ae', height: 32 },
+  plastic: { label: '플라스틱 스툴', material: 'plastic', color: '#86c495', height: 31 },
+  stool: { label: '보조 스툴', height: 34 },
+};
+const furnitureColorNames = [
+  [/라이트\s*그린|연두(?:색)?|연녹색|\blight\s*green\b/i, '#86c495'],
+  [/핑크|분홍(?:색)?|\bpink\b/i, '#e796b4'],
+  [/화이트|흰색|백색|\bwhite\b/i, furnitureFinishes.white.color],
+  [/아이보리|크림(?:색)?|베이지|\b(?:ivory|cream|beige)\b/i, furnitureFinishes.ivory.color],
+  [/그레이|회색|\bgr[ae]y\b/i, furnitureFinishes.gray.color],
+  [/블랙|검[정은]색|검정|\bblack\b/i, furnitureFinishes.black.color],
+  [/월넛|월너트|호두나무|\bwalnut\b/i, furnitureFinishes.walnut.color],
+  [/브라운|갈색|\bbrown\b/i, furnitureFinishes.brown.color],
+  [/네이비|남색|\bnavy\b/i, '#394c6b'],
+  [/스카이\s*블루|하늘색|\bsky\s*blue\b/i, '#8db4d2'],
+  [/(?<!라이트)그린|초록(?:색)?|(?<!연)녹색|(?<!light )\bgreen\b/i, furnitureFinishes.green.color],
+  [/(?<!스카이)(?<!스카이 )블루|파랑(?:색)?|파란색|(?<!sky )\bblue\b/i, furnitureFinishes.blue.color],
+  [/레드|빨강(?:색)?|빨간색|\bred\b/i, furnitureFinishes.red.color],
+  [/오렌지|주황(?:색)?|\borange\b/i, furnitureFinishes.orange.color],
+  [/옐로[우]?|노랑(?:색)?|노란색|\byellow\b/i, furnitureFinishes.yellow.color],
+];
+
+function otherFurnitureShape(text) {
+  if (/동물형|동물\s*스툴|둥물\s*스툴|애니멀|\banimal\b/i.test(text)) return 'animal';
+  if (/푸프|풋스툴|발받침|보조\s*쿠션|\b(?:pouf|ottoman)\b/i.test(text)) return 'pouf';
+  if (/등받이\s*(?:없|무)|무등받이|\bbackless\b/i.test(text)) return 'stool';
+  if (/유아\s*(?:책상\s*)?의자|어린이\s*(?:책상|독서)\s*의자|ACH100/i.test(text)) return 'child-chair';
+  if (/등받이|\bbackrest\b/i.test(text)) return 'backed';
+  if (/맘무트|\bmammut\b|플라스틱\s*스툴|\bplastic\s*stool\b/i.test(text)) return 'plastic';
+  return '';
+}
+
+function notedFurnitureColor(text) {
+  const selected = text.match(/(?:선택\s*(?:색상|컬러|옵션)?|색상|컬러|옵션)\s*[:=]\s*([^·;\n]+)/i)?.[1];
+  const description = (selected || text).replace(/\s+/g, ' ').replace(/라이트 ?그린/g, '라이트그린').replace(/스카이 ?블루/g, '스카이블루');
+  const matches = furnitureColorNames.filter(([pattern]) => pattern.test(description));
+  return matches.length === 1 ? matches[0][1] : undefined;
+}
+
+const dimensionValue = '\\s*[:=]?\\s*(?:약\\s*)?(\\d+(?:\\.\\d+)?)\\s*(mm|cm|㎜|㎝)';
+const seatHeightPattern = new RegExp(`(?:좌면|앉는\\s*부분|좌판)\\s*높이${dimensionValue}`, 'i');
+
+function notedDimension(text, pattern, min, max) {
+  const match = text.match(new RegExp(`${pattern}${dimensionValue}`, 'i'));
+  if (!match) return undefined;
+  return validInt(Math.round(Number(match[1]) / (/mm|㎜/i.test(match[2]) ? 10 : 1)), min, max, undefined);
+}
+
+function notedSeatOutline(text) {
+  if (/사각(?:형)?|\b(?:square|rectangular)\b/i.test(text)) return 'rectangle';
+  if (/원형|둥근\s*좌면|\bround\b/i.test(text)) return 'round';
+  return undefined;
+}
+
+function inferOtherFurniture(product) {
+  const name = product.name || '';
+  const note = (product.note || '').split(/[\n·;,|]/).filter((part) =>
+    !/배송\s*(?:비|예정|기간|소요일)|(?:무료|당일|익일)\s*배송|포장|박스|가격|판매처|(?:확인|미정|문의)\s*(?:필요)?\s*$/.test(part)).join(' · ');
+  const namedShape = otherFurnitureShape(name);
+  const notedShape = otherFurnitureShape(note);
+  const describesExistingShape = (notedShape === 'backed' && namedShape === 'child-chair') ||
+    (notedShape === 'stool' && ['animal', 'pouf', 'plastic'].includes(namedShape));
+  const shape = (describesExistingShape ? namedShape : notedShape || namedShape) || 'stool';
+  const style = otherFurnitureStyles[shape];
+  const details = `${note} ${name}`;
+  const material = /양털|부클|뽀글이|테디|\b(?:fleece|boucl[eé])\b/i.test(details) ? 'fleece' :
+    /패브릭|직물|\bfabric\b/i.test(details) ? 'fabric' :
+      /원목|나무\s*결|월넛|\b(?:wood|oak|walnut)\b/i.test(details) ? 'wood' :
+        /플라스틱|\bplastic\b/i.test(details) ? 'plastic' : style.material;
+  const noteColor = notedFurnitureColor(note);
+  const seedNote = initial?.products.find((entry) => entry.id === product.id)?.note;
+  const small = /\bS\s*(?:사이즈|옵션|형)|(?:원목|등받이)\s*스툴\s*S\b|\bsmall\b|소형/i.test(details);
+  const height = notedDimension(note.replace(seatHeightPattern, ''), '높이', 10, 200);
+  const seatHeight = notedDimension(note, '(?:좌면|앉는\\s*부분|좌판)\\s*높이', 10, 200);
+  const estimatedHeight = small ? Math.round(style.height * .86) : style.height;
+  const backHeight = shape === 'child-chair' ? 18 : shape === 'backed' ? 13 : 0;
+  const heightFromSeat = seatHeight && (backHeight ? Math.max(estimatedHeight, seatHeight + backHeight) : seatHeight);
+  return {
+    shape, material, height: height ?? heightFromSeat ?? estimatedHeight, seatHeight,
+    seatOutline: notedSeatOutline(note) || notedSeatOutline(name),
+    color: noteColor || notedFurnitureColor(name) || (material === 'fleece' ? '#e9ddcc' : style.color),
+    optionColor: !!noteColor && (seedNote !== product.note || /(?:선택|색상|컬러)\s*[:=]/.test(note)),
+    w: notedDimension(note, '가로', 15, 300) ?? (small ? 31 : undefined),
+    d: notedDimension(note, '(?:세로|깊이)', 15, 300) ?? (small ? 31 : undefined),
+  };
+}
 
 function productKind(product) {
   return Object.hasOwn(studyItems, product.category) ? 'studytable' : product.category;
@@ -65,15 +150,17 @@ function productModel(product, kind) {
   const type = furnitureTypes[kind];
   const size = studySizes[product?.id];
   const known = modelsByProduct[product?.id] || {};
+  const other = kind === 'stool' && product ? inferOtherFurniture(product) : {};
   const name = product?.name || '';
-  const shape = known.shape ?? (
+  const shape = other.shape ?? known.shape ?? (
     kind === 'studytable' && product?.category === 'partition' ? 'carrel' :
       /타원|oval/i.test(name) ? 'oval' : kind === 'studytable' && product ? 'power' : '');
   return {
-    w: product?.model?.width ?? known.w ?? size?.[0] ?? (kind === 'studytable' && product?.seats <= 2 ? 100 : type.w),
-    h: product?.model?.depth ?? size?.[1] ?? (kind === 'studytable' && product?.seats <= 2 ? 55 : type.h),
-    height: product?.model?.height ?? known.height,
-    color: product?.model?.color || known.color,
+    w: product?.model?.width ?? known.w ?? other.w ?? size?.[0] ?? (kind === 'studytable' && product?.seats <= 2 ? 100 : type.w),
+    h: product?.model?.depth ?? other.d ?? size?.[1] ?? (kind === 'studytable' && product?.seats <= 2 ? 55 : type.h),
+    height: product?.model?.height ?? known.height ?? other.height,
+    color: product?.model?.color || known.color || other.color,
+    material: other.material, optionColor: other.optionColor, seatHeight: other.seatHeight, seatOutline: other.seatOutline,
     frame: known.frame, shape,
     power: product?.category === 'power', seats: product?.seats,
   };
@@ -357,6 +444,7 @@ function furnitureInspector(room) {
         ${options.map((option) => `<option value="${esc(option.id)}" ${product?.id === option.id ? 'selected' : ''}>${esc(option.name)}</option>`).join('')}
       </select></label>` : ''}
     ${product && photo ? `<a class="furniture-photo" href="${esc(webUrl(product.url))}" target="_blank" rel="noopener noreferrer"><img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">상품 사진 · 판매처 ${icon('external')}</a>` : ''}
+    ${item.kind === 'stool' && product ? `<p class="plan-note">3D 추정 · ${otherFurnitureStyles[model.shape].label}${model.material === 'fleece' ? ' · 양털 질감' : model.material === 'wood' ? ' · 원목' : ''}</p>` : ''}
     <div class="furniture-appearance">
       ${isTable(item.kind) ? `<label class="plan-field">테이블 모양
         <select id="furniture-shape"><option value="">기본 모양</option>

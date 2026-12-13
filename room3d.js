@@ -62,7 +62,7 @@ async function beginRoomScene(room) {
   const holder = byId('scene-surface');
   if (!holder) return;
   const visit = sceneVisit;
-  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=5')]);
+  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=6')]);
   try {
     const [three, models] = await loaded;
     if (visit !== sceneVisit || !holder.isConnected) return;
@@ -260,7 +260,7 @@ class RoomScene {
     const model = placedModel(item, productModel(product, item.kind));
     const image = imageUrl(product?.image || '');
     const seedImage = initial.products.find((entry) => entry.id === product?.id)?.image;
-    if (model.finish || !image || product?.model?.color || (model.color && image === seedImage)) return model;
+    if (model.finish || !image || product?.model?.color || model.optionColor || (model.color && image === seedImage)) return model;
     let cached = photoColors.get(image);
     if (!cached) {
       cached = { promise: readPhotoColor(image).then((color) => { cached.color = color; }) };
