@@ -206,6 +206,7 @@ function normalizePlanner(saved) {
       plan.designs[room].push({
         id: design.id, name, items: normalizeFurniture(room, design.items),
         savedAt: typeof design.savedAt === 'string' && Number.isFinite(Date.parse(design.savedAt)) ? design.savedAt : '',
+        author: typeof design.author === 'string' ? design.author.trim().slice(0, 40) : '',
         ...(room === 'library' ? { mat: designMatSettings(normalizeMat(design.mat ?? {})) } : {}),
       });
     }

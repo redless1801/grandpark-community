@@ -2,7 +2,9 @@
 
 const boardCodeKey = 'grandpark-board-access';
 const boardRevisionKey = 'sharedBaseRevision';
+const boardNameKey = 'grandpark-board-user';
 let boardAccessCode = '';
+let boardUser = '';
 let boardBaseRevision = null;
 let boardServerRevision = null;
 let boardBusy = false;
@@ -22,6 +24,9 @@ function updateBoardControls() {
   byId('shared-connect').hidden = connected;
   byId('shared-actions').hidden = !connected;
   byId('shared-code').disabled = boardBusy;
+  byId('shared-name').disabled = boardBusy;
+  byId('current-user').hidden = !connected;
+  byId('current-user').textContent = connected ? `사용자 · ${boardUser}` : '';
   byId('shared-connect-button').disabled = boardBusy;
   byId('shared-load').disabled = boardBusy || !boardServerRevision;
   byId('shared-save').disabled = boardBusy || !connected || boardServerRevision !== boardBaseRevision;
@@ -53,8 +58,9 @@ function boardRevisionMessage() {
 
 function disconnectBoard() {
   boardAccessCode = '';
+  boardUser = '';
   boardServerRevision = null;
-  try { sessionStorage.removeItem(boardCodeKey); } catch { /* Session storage may be blocked. */ }
+  try { sessionStorage.removeItem(boardCodeKey); sessionStorage.removeItem(boardNameKey); } catch { /* Session storage may be blocked. */ }
   byId('shared-connect').reset();
 }
 
@@ -79,14 +85,20 @@ async function runBoardAction(action) {
   }
 }
 
-function connectBoard(code) {
+function connectBoard(code, name) {
+  name = String(name || '').trim().slice(0, 40);
+  if (!name) {
+    boardMessage('사용자명을 입력해 주세요.', true);
+    return;
+  }
   return runBoardAction(async () => {
     boardMessage('공동 작업에 연결하는 중입니다…');
     const remote = await boardRequest('status', {}, code);
     boardAccessCode = code;
+    boardUser = name;
     boardServerRevision = remote.revision;
     byId('shared-connect').reset();
-    try { sessionStorage.setItem(boardCodeKey, code); } catch { /* Session storage may be blocked. */ }
+    try { sessionStorage.setItem(boardCodeKey, code); sessionStorage.setItem(boardNameKey, name); } catch { /* Session storage may be blocked. */ }
     if (remote.revision === 0) {
       boardBaseRevision = 0;
       save();
@@ -152,7 +164,7 @@ async function setupSharedBoard() {
   button.addEventListener('click', () => dialog.showModal());
   byId('shared-connect').addEventListener('submit', (event) => {
     event.preventDefault();
-    connectBoard(byId('shared-code').value.trim());
+    connectBoard(byId('shared-code').value.trim(), byId('shared-name').value);
   });
   byId('shared-save').addEventListener('click', storeBoard);
   byId('shared-load').addEventListener('click', loadBoard);
@@ -161,7 +173,7 @@ async function setupSharedBoard() {
     updateBoardControls();
     boardMessage('공동 작업 연결을 해제했습니다.');
   });
-  let code;
-  try { code = sessionStorage.getItem(boardCodeKey); } catch { /* Session storage may be blocked. */ }
-  if (code) connectBoard(code);
+  let code, name;
+  try { code = sessionStorage.getItem(boardCodeKey); name = sessionStorage.getItem(boardNameKey); } catch { /* Session storage may be blocked. */ }
+  if (code && name) connectBoard(code, name);
 }

@@ -1181,7 +1181,7 @@ function renderDesigns(room) {
     const timestamp = design.savedAt ? designDate.format(new Date(design.savedAt)) : '';
     const specifications = design.mat ? ` · 매트 ${design.mat.width} × ${design.mat.depth} cm` : '';
     return `<article class="saved-design"><div><strong>${name}</strong>
-      <p>가구 ${design.items.length}개${specifications}${timestamp ? ` · ${esc(timestamp)}` : ''}</p></div>
+      <p>작성자 ${esc(design.author || '기록 없음')} · 가구 ${design.items.length}개${specifications}${timestamp ? ` · ${esc(timestamp)}` : ' · 날짜 기록 없음'}</p></div>
       <div class="saved-design-actions">
         <button type="button" class="secondary" data-design-load="${esc(design.id)}" aria-label="${name} 불러오기">불러오기</button>
         <button type="button" class="text-button danger" data-design-delete="${esc(design.id)}" aria-label="${name} 삭제">삭제</button>
@@ -1230,10 +1230,8 @@ function saveDesign(event) {
     return;
   }
   const designs = state.planner.designs[room];
-  const previous = designs.find((design) => design.name === name);
-  if (previous && !confirm(`‘${name}’ 배치안을 현재 배치로 업데이트할까요?`)) return;
-  const entry = { id: previous?.id ?? crypto.randomUUID(), name, savedAt: new Date().toISOString(), ...captureDesign(room) };
-  if (updateDesignList(room, [entry, ...designs.filter((design) => design !== previous)])) {
+  const entry = { id: crypto.randomUUID(), name, author: boardUser, savedAt: new Date().toISOString(), ...captureDesign(room) };
+  if (updateDesignList(room, [entry, ...designs])) {
     designStatus(`‘${name}’ 배치안을 저장했습니다.`);
     input.value = '';
   }

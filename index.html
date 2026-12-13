@@ -10,12 +10,12 @@
   <link rel="stylesheet" href="/planner.css?v=9">
   <link rel="stylesheet" href="/room3d.css?v=8">
   <link rel="stylesheet" href="/guide.css?v=8">
-  <script src="/floorplan.js?v=8" defer></script>
+  <script src="/floorplan.js?v=9" defer></script>
   <script src="/catalogue-specs.js?v=1" defer></script>
-  <script src="/planner.js?v=9" defer></script>
+  <script src="/planner.js?v=10" defer></script>
   <script src="/room3d.js?v=9" defer></script>
   <script src="/guide.js?v=9" defer></script>
-  <script src="/shared.js?v=8" defer></script>
+  <script src="/shared.js?v=9" defer></script>
   <script src="/quote-export.js?v=12" defer></script>
   <script src="/recommendations.js?v=1" defer></script>
   <script src="/app.js?v=11" defer></script>
@@ -27,6 +27,7 @@
         <span class="identity-icon" data-icon="building"></span>
         <div><strong>롯데캐슬그랑파르크</strong><small>커뮤니티 공간</small></div>
       </div>
+      <p id="current-user" class="nav-label" hidden></p>
       <p class="nav-label">구매 계획</p>
       <nav id="nav">
         <button type="button" data-view="library"><span data-icon="book"></span>작은도서관</button>
@@ -143,11 +144,14 @@
     </div>
     <p id="shared-status" class="fetch-status" role="status">공동 작업 접속 코드를 입력하세요.</p>
     <form id="shared-connect">
+      <label for="shared-name">사용자명</label>
+      <input id="shared-name" type="text" maxlength="40" autocomplete="nickname" required>
       <label for="shared-code">접속 코드</label>
       <input id="shared-code" type="password" autocomplete="off" minlength="14" maxlength="128" required>
       <div class="dialog-actions"><button id="shared-connect-button" type="submit" class="primary">연결하기</button></div>
     </form>
     <div id="shared-actions" hidden>
+      <p class="subtle">서버에 저장하면 이 브라우저의 견적과 모든 배치안이 공동 작업 내용으로 저장됩니다. 다른 사람이 먼저 저장한 경우 최신 내용을 불러와야 합니다.</p>
       <div class="dialog-actions shared-actions">
         <button type="button" class="secondary" id="shared-load">서버에서 불러오기</button>
         <button type="button" class="primary" id="shared-save">서버에 저장</button>
