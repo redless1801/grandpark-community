@@ -154,7 +154,8 @@ function pendingProducts() {
 
 function save() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(state));
+    localStorage.setItem(storageKey, JSON.stringify(boardBaseRevision === null ? state :
+      { ...state, [boardRevisionKey]: boardBaseRevision }));
     return true;
   } catch {
     notify('브라우저 저장 공간이 부족합니다. 견적 백업에서 파일로 저장하세요.');
@@ -568,7 +569,7 @@ async function fetchProduct() {
   const timer = setTimeout(() => request.abort(), 24_000);
   try {
     const response = await fetch('/api/product', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...boardHeaders() },
       body: JSON.stringify({ url }), signal: request.signal,
     });
     const result = await response.json();
@@ -858,6 +859,9 @@ async function start() {
     if (saved) {
       const previous = JSON.parse(saved);
       state = normalizeState(previous);
+      if (Number.isSafeInteger(previous[boardRevisionKey]) && previous[boardRevisionKey] >= 0) {
+        boardBaseRevision = previous[boardRevisionKey];
+      }
       if (!Array.isArray(previous.quoteLines) || (previous.catalogRevision ?? 0) < initial.catalogRevision) save();
     }
   } catch {
@@ -878,6 +882,7 @@ async function start() {
   bindRoomScene();
   bindGuide();
   render();
+  setupSharedBoard();
 }
 
 start().catch((error) => {

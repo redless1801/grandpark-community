@@ -45,11 +45,25 @@ Python 표준 라이브러리와 동봉된 Three.js를 사용합니다. 별도�
 
 기존 미리보기 화면에서 **견적 백업 → 백업 내려받기**로 JSON 파일을 받습니다. 로컬 화면에서 **견적 백업 → 파일에서 복원**을 눌러 그 파일을 선택합니다. 현재 작업 중인 배치, 저장한 배치안, 견적, 앱에 추가한 현장 사진이 백업에 포함됩니다.
 
-## 나중에 Render와 Supabase로 배포하기
+## Render와 Supabase 무료 배포
 
-`server.py`와 같은 폴더에 `index.html`, `assets/`, `vendor/`가 있도록 소스를 올린 뒤, Render에서 Python **Web Service**로 설정합니다.
+1. Supabase에서 Free 프로젝트를 만들고 SQL Editor에서 [supabase.sql](supabase.sql)을 실행합니다. 기존 공유 견적은 유지됩니다.
+2. Render에서 이 GitHub 저장소를 **Blueprint**로 연결합니다. [render.yaml](render.yaml)이 무료 Python Web Service와 상태 확인 경로를 설정합니다.
+3. Render의 Environment에 아래 값을 등록합니다.
 
-- Build Command `python -m compileall -q .`
-- Start Command `python server.py --host 0.0.0.0 --port "$PORT"`
+| 이름 | 값 |
+| --- | --- |
+| `SUPABASE_URL` | Supabase 프로젝트의 `https://<프로젝트 참조>.supabase.co` URL |
+| `SUPABASE_SECRET_KEY` | 해당 프로젝트의 서버용 Secret key |
+| `BOARD_ACCESS_CODE` | 공동 작업 참여자에게 따로 전달할 16~128자의 임의 코드. 영문, 숫자, `-`, `_` 사용 가능 |
 
-이 버전은 편집 내용을 브라우저에 저장합니다. 여러 사람이 같은 배치안을 열고 수정하려면 Supabase 공동 저장소와 접근 권한을 연결해야 합니다.
+서버 키와 접속 코드는 Render 환경 변수에 입력합니다. Render에 일반 Web Service를 수동 생성하는 경우 Python, Free, Build Command `python -m compileall -q .`, Start Command `python server.py --host 0.0.0.0 --port "$PORT"`, Health Check Path `/healthz`를 사용합니다.
+
+### 기존 작업을 서버로 옮기기
+
+1. 기존 앱에서 **견적 백업 → 백업 내려받기**로 JSON을 받습니다.
+2. 배포 주소에서 **공동 작업**을 열고 접속 코드를 입력합니다.
+3. **견적 백업 → 파일에서 복원**으로 JSON을 읽은 뒤 **공동 작업 → 서버에 저장**을 누릅니다.
+4. 참여자는 같은 배포 주소와 접속 코드로 연결하고 **서버에서 불러오기**를 누릅니다.
+
+편집 내용은 먼저 브라우저에 저장됩니다. 다른 참여자에게 공유할 때 **서버에 저장**을 누릅니다. 서버에 더 새로운 버전이 있으면 먼저 기존 작업을 백업하고 최신 버전을 불러와 변경 내용을 확인합니다. 무료 Render 서비스는 한동안 접속이 없으면 첫 요청이 늦을 수 있습니다.

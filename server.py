@@ -12,6 +12,8 @@ from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from shared_board import MAX_BOARD_BYTES, SharedBoard
+
 APP_DIR = Path(__file__).resolve().parent
 MAX_PAGE = 4_000_000
 PRODUCT_PATH = re.compile(r"/(?:vp/products|products?|goods|ip|p|shopdetail\.html|DetailView\.aspx)(?:/|$)", re.I)
@@ -19,10 +21,11 @@ RETAIL_HOSTS = frozenset({
     "gaggum.co.kr", "www.gaggum.co.kr", "link.coupang.com", "www.coupang.com",
     "www.ikea.com", "store.ohou.se", "yogibo.kr", "www.yogibo.kr",
     "www.alzipmat.com", "www.izip.kr", "www.plafarmmall.com", "bestuhlshop.com",
+    "soriana.co.kr", "www.soriana.co.kr",
 })
 
 
-def public_url(url):
+def public_url(url, catalogue_only=False):
     if len(url) > 2048 or re.search(r"[\x00-\x20\\]", url):
         raise ValueError("상품 페이지의 올바른 링크를 입력해 주세요.")
     parsed = urllib.parse.urlsplit(url)
@@ -33,6 +36,8 @@ def public_url(url):
             or not re.fullmatch(r"[a-z0-9.-]+", host)):
         raise ValueError("공개 상품 페이지의 링크를 입력해 주세요.")
     if host not in RETAIL_HOSTS:
+        if catalogue_only:
+            raise ValueError("이 판매처는 자동 조회를 지원하지 않습니다. 상품 정보를 직접 입력해 주세요.")
         addresses = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
         if any(not ipaddress.ip_address(address[4][0]).is_global for address in addresses):
             raise ValueError("공개 상품 페이지의 링크를 입력해 주세요.")
@@ -47,8 +52,11 @@ def public_url(url):
 class PublicRedirects(urllib.request.HTTPRedirectHandler):
     max_redirections = 4
 
+    def __init__(self, catalogue_only=False):
+        self.catalogue_only = catalogue_only
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return super().redirect_request(req, fp, code, msg, headers, public_url(newurl))
+        return super().redirect_request(req, fp, code, msg, headers, public_url(newurl, self.catalogue_only))
 
 
 class ProductHTML(HTMLParser):
@@ -168,13 +176,13 @@ def read_product(source, url):
     }
 
 
-def fetch_product(url):
-    request = urllib.request.Request(public_url(url), headers={
+def fetch_product(url, catalogue_only=False):
+    request = urllib.request.Request(public_url(url, catalogue_only), headers={
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml",
         "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.5"
     })
-    opener = urllib.request.build_opener(PublicRedirects())
+    opener = urllib.request.build_opener(PublicRedirects(catalogue_only))
     with opener.open(request, timeout=12) as response:
         if response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
             return None
@@ -206,12 +214,73 @@ class AppHandler(SimpleHTTPRequestHandler):
                 archive.close()
                 raise
         # Serve application resources only.
-        if path in ("/", "/index.html", "/app.js", "/style.css", "/seed.json", "/floorplan.js", "/planner.js",
+        if path in ("/", "/index.html", "/app.js", "/shared.js", "/style.css", "/seed.json", "/floorplan.js", "/planner.js",
                     "/planner.css", "/room3d.css", "/room3d.js", "/room-models.js", "/guide.js", "/guide.css", "/vendor/three.module.min.js",
                     "/vendor/three.core.min.js", "/vendor/LICENSE") or re.fullmatch(r"/assets/[a-z0-9-]+\.(?:webp|woff2)", path):
             return super().send_head()
         self.send_error(404)
         return None
+
+    def json_response(self, status, payload):
+        data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/healthz":
+            return self.json_response(200, {"status": "ok"})
+        if self.path == "/api/shared/config":
+            return self.json_response(200, {"enabled": self.server.shared_board is not None})
+        if self.path in ("/api/shared/board", "/api/shared/status"):
+            return self.handle_shared_board()
+        return super().do_GET()
+
+    def do_PUT(self):
+        if self.path != "/api/shared/board":
+            return self.json_response(404, {"message": "요청한 기능을 찾을 수 없습니다."})
+        return self.handle_shared_board()
+
+    def handle_shared_board(self):
+        board = self.server.shared_board
+        if board is None:
+            return self.json_response(404, {"message": "이 서버에는 공동 저장소가 설정되지 않았습니다."})
+        if self.headers.get("Sec-Fetch-Site") == "cross-site" or not board.allows(self.headers.get("Authorization", "")):
+            return self.json_response(401, {"message": "공동 작업 접속 코드를 확인해 주세요."})
+        if self.command == "PUT":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                length = 0
+            if not 0 < length <= MAX_BOARD_BYTES:
+                return self.json_response(413, {"message": "공동 작업 저장 용량(12MB)을 초과했거나 저장할 내용이 없습니다."})
+            try:
+                payload = json.loads(self.rfile.read(length))
+                revision, snapshot = payload["revision"], payload["snapshot"]
+                if (type(revision) is not int or not 0 <= revision < 2_147_483_647
+                        or not isinstance(snapshot, dict) or snapshot.get("version") != 1
+                        or not isinstance(snapshot.get("products"), list) or len(snapshot["products"]) > 1000
+                        or any(not isinstance(product, dict) or not isinstance(product.get("id"), str)
+                               or not product["id"] or not isinstance(product.get("url"), str)
+                               for product in snapshot["products"])
+                        or not isinstance(snapshot.get("quoteLines"), list)
+                        or not isinstance(snapshot.get("planner"), dict)):
+                    raise ValueError("Invalid board")
+            except (ValueError, KeyError, TypeError, RecursionError):
+                return self.json_response(400, {"message": "저장할 견적 또는 배치 데이터 형식이 올바르지 않습니다."})
+        try:
+            if self.command == "GET":
+                return self.json_response(200, board.read(include_snapshot=self.path == "/api/shared/board"))
+            updated = board.write(revision, snapshot)
+            if updated is None:
+                return self.json_response(409, {"message": "다른 사용자가 먼저 저장했습니다. 최신 서버 내용을 확인해 주세요."})
+            return self.json_response(200, updated)
+        except (OSError, ValueError, RecursionError):
+            self.log_error("Shared board storage request failed")
+            return self.json_response(503, {"message": "공동 저장소에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."})
 
     def do_POST(self):
         if self.path != "/api/product":
@@ -220,6 +289,10 @@ class AppHandler(SimpleHTTPRequestHandler):
         if self.headers.get("Sec-Fetch-Site") == "cross-site":
             self.send_error(403)
             return
+        board = self.server.shared_board
+        hosted = board is not None or os.getenv("RENDER") == "true"
+        if hosted and (not board or not board.allows(self.headers.get("Authorization", ""))):
+            return self.json_response(401, {"product": None, "message": "상품 자동 조회를 사용하려면 공동 작업에 연결해 주세요."})
         try:
             length = int(self.headers.get("Content-Length", 0))
             if not 0 < length <= 4500:
@@ -228,7 +301,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             url = payload.get("url") if isinstance(payload, dict) else None
             if not isinstance(url, str):
                 raise ValueError("상품 링크를 입력해 주세요.")
-            result = fetch_product(url.strip())
+            result = fetch_product(url.strip(), catalogue_only=hosted)
             status = 200
             error = "페이지에 공개된 상품 정보를 찾지 못했어요. 아는 정보를 직접 입력하거나 링크를 저장하세요."
         except ValueError as exc:
@@ -240,13 +313,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             status, result = 200, None
             error = "판매처 상품 정보를 불러오지 못했어요. 아는 정보를 직접 입력하거나 링크를 저장하세요."
 
-        data = json.dumps({"product": result, "message": "" if result else error}, ensure_ascii=False).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+        self.json_response(status, {"product": result, "message": "" if result else error})
 
 
 if __name__ == "__main__":
@@ -255,6 +322,11 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--local-package", type=Path)
     args = parser.parse_args()
+    try:
+        shared_board = SharedBoard.from_env()
+    except ValueError as exc:
+        parser.error(str(exc))
     with ThreadingHTTPServer((args.host, args.port), AppHandler) as server:
         server.local_package = args.local_package
+        server.shared_board = shared_board
         server.serve_forever()

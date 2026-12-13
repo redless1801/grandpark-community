@@ -194,6 +194,7 @@ dialog::backdrop { background: #1c302975; }
 .fetch-status { font-size: 12px; padding: 8px 9px; background: var(--sage); border-radius: 6px; margin: 7px 0; }
 .fetch-status.error { color: #715130; background: #f8f0e4; }
 .dialog-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 15px; }
+.shared-actions { flex-wrap: wrap; justify-content: flex-start; }
 .dialog-right { display: flex; gap: 7px; margin-left: auto; }
 .file-label { width: auto; }
 .text-button { border: 0; background: transparent; padding: 7px 0; font-size: 12px; }
