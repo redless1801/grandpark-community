@@ -4,6 +4,7 @@ const quoteFormats = {
   pdf: { label: 'PDF', library: '/vendor/jspdf.umd.min.js' },
   xlsx: { label: '엑셀', library: '/vendor/exceljs.min.js' },
   png: { label: '이미지' },
+  html: { label: 'HTML' },
 };
 const quoteFontUrl = '/vendor/NanumGothic-Regular.ttf';
 const quoteFontName = 'QuoteNanum';
@@ -18,14 +19,10 @@ function quoteExportReport() {
     quoteGroup(category).filter((line) => line.count > 0 || line.installation > 0).map((line) => ({
       ...line, room: views[room], category: categories[category].label,
       installation: line.installation ?? 0, subtotal: linePrice(line),
-      missing: line.count > 0 && line.product.price == null,
+      missing: quotePriceMissing(line),
     }))));
-  const sites = groupByPurchaseSite(lines, (line) => line.product);
+  const sites = quoteSiteGroups(lines);
   const groups = site === 'all' ? sites : sites.filter((group) => group.key === site);
-  for (const group of groups) {
-    group.subtotal = group.items.reduce((total, row) => total + row.subtotal, 0);
-    group.missing = group.items.filter((row) => row.missing).length;
-  }
   return {
     scope: scope === 'both' ? '작은도서관·스터디룸' : views[scope],
     mode: scopes.includes('study') ? studyModes[state.studyMode].label : '',
@@ -99,6 +96,103 @@ function quoteSpecifications(product) {
   const dimensions = [['가로', model.width], ['세로', model.depth], ['높이', model.height]]
     .filter(([, value]) => value).map(([label, value]) => `${label} ${value}cm`);
   return [product.seats ? `${product.seats}인용` : '', ...dimensions].filter(Boolean).join(' · ');
+}
+
+function quoteHtmlDetails(product) {
+  const url = webUrl(product.url);
+  const fields = [
+    ['판매처', product.store], ['사양', quoteSpecifications(product)],
+    ['옵션·배송 메모', product.note], ['가격 확인일', product.date],
+  ].filter(([, value]) => value).map(([label, value]) =>
+    `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`);
+  if (url) fields.push(`<div><dt>구매 링크</dt><dd><a href="${esc(url)}" rel="noreferrer">${esc(url)}</a></dd></div>`);
+  return fields.length ? `<dl>${fields.join('')}</dl>` : '';
+}
+
+function quoteHtml(report) {
+  const summary = [report.scope, report.mode, report.site].filter(Boolean).join(' · ');
+  const groups = report.groups.map((group, index) => `
+    <section aria-labelledby="site-${index}">
+      <h2 id="site-${index}"><span>${esc(group.label)}</span> <small>${quoteSiteSubtotal(group)}</small></h2>
+      <div class="table-scroll" role="region" aria-labelledby="site-${index}" tabindex="0">
+        <table aria-labelledby="site-${index}">
+          <thead><tr><th scope="col">품목 및 상품명</th><th scope="col">수량</th>
+            <th scope="col">단가</th><th scope="col">시공비</th><th scope="col">소계</th></tr></thead>
+          ${group.items.map((line) => {
+            const { product, room, category, count, installation } = line;
+            const details = report.details ? quoteHtmlDetails(product) : '';
+            return `<tbody><tr>
+              <th scope="row"><small>${esc(room)} · ${esc(category)}</small>${esc(product.name)}</th>
+              <td>${koreanNumber.format(count)}</td>
+              <td>${product.price == null ? '미확인' : money(product.price)}</td>
+              <td>${installation ? money(installation) : '—'}</td>
+              <td>${quoteLinePrice(line)}</td>
+            </tr>${details ? `<tr><td colspan="5">${details}</td></tr>` : ''}</tbody>`;
+          }).join('')}
+        </table>
+      </div>
+    </section>`).join('');
+  const documentText = `<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>롯데캐슬그랑파르크 공간 구성 견적</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #26352c; background: #f4f6f2; font: 15px/1.5 system-ui, sans-serif; }
+    main { max-width: 920px; margin: auto; padding: clamp(16px, 5vw, 48px); }
+    h1 { margin: 5px 0 10px; font-size: clamp(24px, 5vw, 38px); }
+    p { margin: 5px 0; }
+    small { color: #536559; font-size: .88em; font-weight: 500; }
+    .total { margin: 22px 0; padding: 16px; border: 1px solid #d8e5d9; border-radius: 12px; background: #e8f0e7; }
+    .total strong { display: inline-block; margin-inline: 8px; font-size: 1.45em; }
+    section { margin: 18px 0; background: white; border: 1px solid #d8e5d9; border-radius: 12px; }
+    h2 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px;
+      margin: 0; padding: 12px 14px; color: #315643; font-size: 18px; overflow-wrap: anywhere; }
+    .table-scroll { overflow: auto; border-radius: 0 0 12px 12px; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: 8px clamp(4px, 1.4vw, 14px); text-align: right; font-variant-numeric: tabular-nums; }
+    th:first-child, td[colspan] { text-align: left; }
+    thead { color: #315643; background: #edf3ec; }
+    tbody { border-top: 1px solid #e1e8e1; }
+    tbody th { font-weight: 650; overflow-wrap: anywhere; }
+    tbody th small { display: block; }
+    tbody td:not([colspan]) { white-space: nowrap; }
+    dl { margin: 0 0 5px; padding: 9px 12px; background: #f4f6f2; }
+    dl div + div { margin-top: 4px; }
+    dl div { display: grid; grid-template-columns: minmax(68px, max-content) minmax(0, 1fr); gap: 8px; }
+    dt { color: #536559; }
+    dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    a { color: #245c83; }
+    footer { margin-top: 24px; color: #536559; font-size: 13px; }
+    @media (max-width: 480px) { table { min-width: 315px; font-size: 12px; } }
+    @media print {
+      body { background: white; }
+      main { padding: 0; }
+      .table-scroll { overflow: visible; }
+      h2 { break-after: avoid; }
+      tbody { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p>롯데캐슬그랑파르크</p>
+      <h1>공간 구성 견적</h1>
+      <p>${esc(summary)} · <time datetime="${esc(report.date)}">${esc(report.date)}</time></p>
+    </header>
+    <div class="total">
+      <span>예상 합계</span><strong>${money(report.total)}</strong><small>${report.count}개 품목</small>
+      ${report.missing ? `<p>단가 미확인 ${report.missing}건의 자재비는 합계에서 제외됩니다.</p>` : ''}
+    </div>
+    ${groups}
+    <footer>배송비와 별도 옵션은 판매처 조건을 확인하세요.</footer>
+  </main>
+</body>
+</html>`;
+  return new Blob([documentText], { type: 'text/html;charset=utf-8' });
 }
 
 const reportWidth = 800;
@@ -349,7 +443,9 @@ async function saveQuoteExport(event) {
   summary.textContent = `${quoteFormats[format].label} 파일을 만드는 중입니다…`;
   try {
     const library = quoteFormats[format].library;
-    if (format === 'xlsx') {
+    if (format === 'html') {
+      downloadFile(quoteHtml(report), basename + '.html');
+    } else if (format === 'xlsx') {
       await loadQuoteLibrary(library);
       downloadFile(await quoteWorkbook(report), basename + '.xlsx');
     } else {

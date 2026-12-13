@@ -57,6 +57,7 @@ let state;
 let initial;
 let filter = 'all';
 const catalogueSite = { library: 'all', study: 'all', pending: 'all' };
+let quoteGrouping = 'category';
 let editor;
 let toastTimer;
 let mobileQuoteExpanded = false;
@@ -82,7 +83,7 @@ function webUrl(value) {
 
 function purchaseSite(product) {
   const url = webUrl(product.url);
-  if (!url) return { key: 'direct', label: product.store || '직접 견적' };
+  if (!url) return { key: 'direct', label: '직접 견적' };
   const domain = new URL(url).hostname.replace(/^www\./, '');
   const key = Object.keys(retailerSites).find((site) => domain === site || domain.endsWith('.' + site)) || domain;
   return { key, label: retailerSites[key] || domain };
@@ -159,11 +160,23 @@ function linePrice(line) {
   return (line.product.price ?? 0) * line.count + (line.installation ?? 0);
 }
 
+function quotePriceMissing(line) {
+  return line.count > 0 && line.product.price == null;
+}
+
+function quoteSiteGroups(lines) {
+  return groupByPurchaseSite(lines, (line) => line.product).map((group) => ({
+    ...group,
+    subtotal: group.items.reduce((total, line) => total + linePrice(line), 0),
+    missing: group.items.filter(quotePriceMissing).length,
+  }));
+}
+
 function summarizeQuote(keys) {
   const lines = keys.flatMap(quoteGroup);
   return {
     total: lines.reduce((sum, line) => sum + linePrice(line), 0),
-    missing: lines.filter((line) => line.count > 0 && line.product.price == null).length,
+    missing: lines.filter(quotePriceMissing).length,
     seats: lines.reduce((sum, line) => sum + line.count * (line.product.seats || 0), 0),
   };
 }
@@ -411,11 +424,11 @@ function pendingCatalog() {
   </section>`;
 }
 
-function quoteRow(line) {
+function quoteRow(line, categoryLabel = '') {
   const { productId, product, count, installation } = line;
   const key = esc(productId);
   const name = esc(product.name);
-  const detail = [product.price == null ? '단가 미확인' : money(product.price),
+  const detail = [categoryLabel, product.price == null ? '단가 미확인' : money(product.price),
     product.seats ? `${product.seats}인용` : '',
     installation === undefined ? '' : `시공비 ${money(installation)}`].filter(Boolean).join(' · ');
   return `<div class="quote-row" data-line="${key}">
@@ -432,8 +445,28 @@ function quoteRow(line) {
 function quoteGroupMarkup(key) {
   const lines = quoteGroup(key);
   return `<section class="quote-group"><h3>${categories[key].label}</h3>
-    ${lines.length ? lines.map(quoteRow).join('') : '<p class="quote-empty">선택한 상품 없음</p>'}
+    ${lines.length ? lines.map((line) => quoteRow(line)).join('') : '<p class="quote-empty">선택한 상품 없음</p>'}
   </section>`;
+}
+
+function quoteSitesFor(keys) {
+  return quoteSiteGroups(keys.flatMap((key) => quoteGroup(key).map((line) => ({
+    ...line, categoryLabel: categories[key].label,
+  }))));
+}
+
+function quoteSiteSubtotal(group) {
+  const missing = group.missing ? ` · 단가 미확인 ${group.missing}건` : '';
+  return `소계 ${money(group.subtotal)}${missing}`;
+}
+
+function quoteSitesMarkup(keys) {
+  const groups = quoteSitesFor(keys);
+  if (!groups.length) return '<p class="quote-empty">선택한 상품 없음</p>';
+  return groups.map((group) => `<section class="quote-group quote-site-group" data-quote-site="${esc(group.key)}">
+    <h3><span>${esc(group.label)}</span><span class="quote-site-subtotal" aria-live="polite">${quoteSiteSubtotal(group)}</span></h3>
+    ${group.items.map((line) => quoteRow(line, line.categoryLabel)).join('')}
+  </section>`).join('');
 }
 
 function quoteLinePrice(line) {
@@ -468,7 +501,13 @@ function quotePanel() {
     <div class="quote-head"><span class="metric-icon">${icon('total')}</span><div>
     <h2>${views[scope]} 견적</h2><p>상품 단가 × 수량</p></div>
     <button type="button" class="secondary quote-export-button" id="quote-export-open">${icon('download')} 견적 내보내기</button></div>
-    <div>${rows.map(quoteGroupMarkup).join('')}</div>
+    <label class="catalogue-site-filter quote-grouping">견적 보기
+      <select id="quote-grouping">
+        <option value="category"${quoteGrouping === 'category' ? ' selected' : ''}>품목별 보기</option>
+        <option value="site"${quoteGrouping === 'site' ? ' selected' : ''}>구매 사이트별 모아보기</option>
+      </select>
+    </label>
+    <div>${quoteGrouping === 'site' ? quoteSitesMarkup(rows) : rows.map(quoteGroupMarkup).join('')}</div>
     <div class="quote-total"><span>예상 합계</span><strong id="quote-total" aria-live="polite">${money(totalFor(scope))}</strong></div>
     <p id="quote-caption" class="quote-summary ${details.attention ? 'attention' : ''}">${details.text}</p>
     </div>
@@ -514,9 +553,17 @@ function updateQuantity(id, value) {
   else return;
   save();
   const line = quoteGroup(product?.category || 'mat').find((entry) => entry.productId === id);
-  byId(`line-${id}`).textContent = quoteLinePrice(line);
-  byId('quote-total').textContent = money(totalFor(scopeForQuote()));
-  byId('mobile-quote-total').textContent = money(totalFor(scopeForQuote()));
+  const lineTotal = byId(`line-${id}`);
+  lineTotal.textContent = quoteLinePrice(line);
+  const scope = scopeForQuote();
+  const siteGroup = lineTotal.closest('[data-quote-site]');
+  if (siteGroup) {
+    const group = quoteSitesFor(quoteCategories(scope)).find(({ key }) => key === siteGroup.dataset.quoteSite);
+    siteGroup.querySelector('.quote-site-subtotal').textContent = quoteSiteSubtotal(group);
+  }
+  const total = money(totalFor(scope));
+  byId('quote-total').textContent = total;
+  byId('mobile-quote-total').textContent = total;
   const details = quoteDetails();
   byId('quote-caption').textContent = details.text;
   byId('quote-caption').classList.toggle('attention', details.attention);
@@ -868,6 +915,12 @@ function bindEvents() {
     if (key && event.target.value !== '') updateQuantity(key, quantity(event.target.value));
   });
   byId('workspace').addEventListener('change', (event) => {
+    if (event.target.id === 'quote-grouping') {
+      quoteGrouping = event.target.value;
+      byId('workspace').querySelector('.quote').outerHTML = quotePanel();
+      byId('quote-grouping').focus({ preventScroll: true });
+      return;
+    }
     if (event.target.id === 'catalogue-site') {
       catalogueSite[state.view] = event.target.value;
       render();
