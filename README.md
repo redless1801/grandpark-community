@@ -55,7 +55,7 @@ Python 표준 라이브러리와 동봉된 Three.js를 사용합니다. 별도�
 | --- | --- |
 | `SUPABASE_URL` | Supabase 프로젝트의 `https://<프로젝트 참조>.supabase.co` URL |
 | `SUPABASE_SECRET_KEY` | 해당 프로젝트의 서버용 Secret key |
-| `BOARD_ACCESS_CODE` | 공동 작업 참여자에게 따로 전달할 16~128자의 임의 코드. 영문, 숫자, `-`, `_` 사용 가능 |
+| `BOARD_ACCESS_CODE` | 공동 작업 참여자에게 따로 전달할 14~128자의 임의 코드. 영문, 숫자, `-`, `_` 사용 가능 |
 
 서버 키와 접속 코드는 Render 환경 변수에 입력합니다. Render에 일반 Web Service를 수동 생성하는 경우 Python, Free, Build Command `python -m compileall -q .`, Start Command `python server.py --host 0.0.0.0 --port "$PORT"`, Health Check Path `/healthz`를 사용합니다.
 

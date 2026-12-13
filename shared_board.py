@@ -28,8 +28,8 @@ class SharedBoard:
             raise ValueError("SUPABASE_URL must be the HTTPS Supabase project URL.")
         if not (api_key.startswith("sb_secret_") or api_key.startswith("eyJ")):
             raise ValueError("SUPABASE_SECRET_KEY must be a server-side key.")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", access_code):
-            raise ValueError("BOARD_ACCESS_CODE must have 16 to 128 URL-safe characters.")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{14,128}", access_code):
+            raise ValueError("BOARD_ACCESS_CODE must have 14 to 128 URL-safe characters.")
         return cls(url, api_key, access_code)
 
     def allows(self, authorization):
