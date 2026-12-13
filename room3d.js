@@ -62,7 +62,7 @@ async function beginRoomScene(room) {
   const holder = byId('scene-surface');
   if (!holder) return;
   const visit = sceneVisit;
-  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=6')]);
+  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=7')]);
   try {
     const [three, models] = await loaded;
     if (visit !== sceneVisit || !holder.isConnected) return;
@@ -130,9 +130,9 @@ function syncSceneFurniture(room) {
   const counts = {};
   const selected = selectedFurniture[room];
   picker.innerHTML = '<option value="">가구 선택</option>' + items.map((item) => {
-    const key = item.productId || item.kind;
+    const key = item.productId || item.variant || item.kind;
     counts[key] = (counts[key] ?? 0) + 1;
-    const label = furnitureProduct(item)?.name || furnitureTypes[item.kind].label;
+    const label = furnitureLabel(item);
     return `<option value="${esc(item.id)}" ${selected === item.id ? 'selected' : ''}>${esc(label)} ${counts[key]}</option>`;
   }).join('');
 }
@@ -260,7 +260,7 @@ class RoomScene {
     const model = placedModel(item, productModel(product, item.kind));
     const image = imageUrl(product?.image || '');
     const seedImage = initial.products.find((entry) => entry.id === product?.id)?.image;
-    if (model.finish || !image || product?.model?.color || model.optionColor || (model.color && image === seedImage)) return model;
+    if (model.finish || model.customColor || !image || product?.model?.color || model.optionColor || (model.color && image === seedImage)) return model;
     let cached = photoColors.get(image);
     if (!cached) {
       cached = { promise: readPhotoColor(image).then((color) => { cached.color = color; }) };

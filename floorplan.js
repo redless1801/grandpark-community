@@ -36,17 +36,22 @@ const furnitureTypes = {
   studychair: { label: '기존 의자', short: '의자', w: 43, h: 43, color: '#bacbdc' },
 };
 
+const standaloneFurniture = {
+  'coat-stand': { label: '스탠드 옷걸이', material: 'metal', color: '#555961', height: 165, w: 44, d: 44 },
+  doll: { label: '인형', material: 'fabric', color: '#d3ac86', height: 34, w: 28, d: 24 },
+};
+
 const furnitureFinishes = {
   white: { label: '흰색', color: '#f4f2ed' },
   ivory: { label: '아이보리', color: '#e5d9bd' },
   gray: { label: '회색', color: '#8c9195' },
   black: { label: '검정', color: '#292d32' },
   brown: { label: '갈색', color: '#805e49' },
-  red: { label: '빨강', color: '#b64443' },
+  red: { label: '빨강', color: '#ee6e7d' },
   orange: { label: '주황', color: '#de863d' },
-  yellow: { label: '노랑', color: '#e9bf49' },
-  green: { label: '초록', color: '#55956a' },
-  blue: { label: '파랑', color: '#4f7caf' },
+  yellow: { label: '노랑', color: '#ffdc68' },
+  green: { label: '초록', color: '#a6b93b' },
+  blue: { label: '파랑', color: '#35b6d8' },
   pink: { label: '분홍', color: '#e394ac' },
   natural: { label: '밝은 원목', color: '#d0a779', wood: true },
   walnut: { label: '월넛 원목', color: '#835a40', wood: true },
@@ -77,6 +82,13 @@ function createPlanner() {
 
 function validInt(value, min, max, fallback) {
   return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
+function furnitureHex(value) {
+  const match = typeof value === 'string' && value.trim().match(/^#?([a-f\d]{3}|[a-f\d]{6})$/i);
+  if (!match) return '';
+  const digits = match[1].toLowerCase();
+  return '#' + (digits.length === 3 ? Array.from(digits, (digit) => digit + digit).join('') : digits);
 }
 
 function normalizeMat(old = {}) {
@@ -114,7 +126,10 @@ function normalizeFurniture(room, items) {
     const rotation = [0, 90, 180, 270].includes(item.rotation) ? item.rotation : 0;
     const normalized = { id: item.id, kind: item.kind, x, y, w, h, rotation };
     if (typeof item.productId === 'string') normalized.productId = item.productId.slice(0, 100);
+    if (item.kind === 'stool' && Object.hasOwn(standaloneFurniture, item.variant)) normalized.variant = item.variant;
     if (Object.hasOwn(furnitureFinishes, item.finish)) normalized.finish = item.finish;
+    const finishColor = furnitureHex(item.finishColor);
+    if (finishColor) normalized.finishColor = finishColor;
     if (tableShape) normalized.tableShape = tableShape;
     if (item.kind === 'shoe') {
       const height = validInt(item.cabinetHeight, shoeHeight.min, shoeHeight.max, null);

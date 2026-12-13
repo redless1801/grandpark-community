@@ -48,6 +48,7 @@ const modelsByProduct = {
 };
 
 const otherFurnitureStyles = {
+  ...standaloneFurniture,
   animal: { label: '동물형 스툴', material: 'fabric', color: '#af8c70', height: 32 },
   'child-chair': { label: '유아 등받이 의자', material: 'plastic', color: '#adc0cd', height: 50 },
   backed: { label: '등받이 스툴', color: '#cca678', height: 50 },
@@ -74,7 +75,9 @@ const furnitureColorNames = [
 ];
 
 function otherFurnitureShape(text) {
+  if (/(?:스탠드|스탠딩|자립형|기둥형).{0,18}(?:옷걸이|행거)|(?:옷걸이|행거).{0,18}(?:스탠드|스탠딩|자립형|기둥형)|\bcoat\s*(?:stand|rack)\b/i.test(text)) return 'coat-stand';
   if (/동물형|동물\s*스툴|둥물\s*스툴|애니멀|\banimal\b/i.test(text)) return 'animal';
+  if (/인형|봉제\s*완구|플러시|\b(?:doll|plush|teddy)\b/i.test(text)) return 'doll';
   if (/푸프|풋스툴|발받침|보조\s*쿠션|\b(?:pouf|ottoman)\b/i.test(text)) return 'pouf';
   if (/등받이\s*(?:없|무)|무등받이|\bbackless\b/i.test(text)) return 'stool';
   if (/유아\s*(?:책상\s*)?의자|어린이\s*(?:책상|독서)\s*의자|ACH100/i.test(text)) return 'child-chair';
@@ -111,11 +114,13 @@ function inferOtherFurniture(product) {
     !/배송\s*(?:비|예정|기간|소요일)|(?:무료|당일|익일)\s*배송|포장|박스|가격|판매처|(?:확인|미정|문의)\s*(?:필요)?\s*$/.test(part)).join(' · ');
   const namedShape = otherFurnitureShape(name);
   const notedShape = otherFurnitureShape(note);
-  const describesExistingShape = (notedShape === 'backed' && namedShape === 'child-chair') ||
+  const describesExistingShape = namedShape === 'coat-stand' || (notedShape === 'backed' && namedShape === 'child-chair') ||
     (notedShape === 'stool' && ['animal', 'pouf', 'plastic'].includes(namedShape));
   const shape = (describesExistingShape ? namedShape : notedShape || namedShape) || 'stool';
   const style = otherFurnitureStyles[shape];
   const details = `${note} ${name}`;
+  const dollEars = shape === 'doll' ? (/토끼|\b(?:rabbit|bunny)\b/i.test(details) ? 'long'
+    : /곰돌이|곰\s*인형|테디|\b(?:bear|teddy)\b/i.test(details) ? 'round' : '') : undefined;
   const material = /양털|부클|뽀글이|테디|\b(?:fleece|boucl[eé])\b/i.test(details) ? 'fleece' :
     /패브릭|직물|\bfabric\b/i.test(details) ? 'fabric' :
       /원목|나무\s*결|월넛|\b(?:wood|oak|walnut)\b/i.test(details) ? 'wood' :
@@ -129,12 +134,12 @@ function inferOtherFurniture(product) {
   const backHeight = shape === 'child-chair' ? 18 : shape === 'backed' ? 13 : 0;
   const heightFromSeat = seatHeight && (backHeight ? Math.max(estimatedHeight, seatHeight + backHeight) : seatHeight);
   return {
-    shape, material, height: height ?? heightFromSeat ?? estimatedHeight, seatHeight,
+    shape, material, height: height ?? heightFromSeat ?? estimatedHeight, seatHeight, dollEars,
     seatOutline: notedSeatOutline(note) || notedSeatOutline(name),
     color: noteColor || notedFurnitureColor(name) || (material === 'fleece' ? '#e9ddcc' : style.color),
     optionColor: !!noteColor && (seedNote !== product.note || /(?:선택|색상|컬러)\s*[:=]/.test(note)),
-    w: notedDimension(note, '가로', 15, 300) ?? (small ? 31 : undefined),
-    d: notedDimension(note, '(?:세로|깊이)', 15, 300) ?? (small ? 31 : undefined),
+    w: notedDimension(note, '가로', 15, 300) ?? style.w ?? (small ? 31 : undefined),
+    d: notedDimension(note, '(?:세로|깊이)', 15, 300) ?? style.d ?? (small ? 31 : undefined),
   };
 }
 
@@ -144,6 +149,10 @@ function productKind(product) {
 
 function furnitureProduct(item) {
   return state.products.find((product) => product.id === item.productId && productKind(product) === item.kind);
+}
+
+function furnitureLabel(item, product = furnitureProduct(item)) {
+  return product?.name || standaloneFurniture[item.variant]?.label || furnitureTypes[item.kind].label;
 }
 
 function productModel(product, kind) {
@@ -160,16 +169,20 @@ function productModel(product, kind) {
     h: product?.model?.depth ?? other.d ?? size?.[1] ?? (kind === 'studytable' && product?.seats <= 2 ? 55 : type.h),
     height: product?.model?.height ?? known.height ?? other.height,
     color: product?.model?.color || known.color || other.color,
-    material: other.material, optionColor: other.optionColor, seatHeight: other.seatHeight, seatOutline: other.seatOutline,
+    material: other.material, optionColor: other.optionColor, seatHeight: other.seatHeight, seatOutline: other.seatOutline, dollEars: other.dollEars,
     frame: known.frame, shape,
     power: product?.category === 'power', seats: product?.seats,
   };
 }
 
 function placedModel(item, model) {
-  const finish = furnitureFinishes[item.finish];
+  const variant = !model.shape && standaloneFurniture[item.variant];
+  if (variant) model = { ...model, material: variant.material, color: variant.color, height: variant.height, shape: item.variant };
+  const preset = furnitureFinishes[item.finish];
+  const customColor = item.finishColor;
+  const finish = preset && customColor ? { ...preset, color: customColor } : preset;
   return {
-    ...model, finish, tableShape: item.tableShape,
+    ...model, color: customColor || model.color, customColor, finish, tableShape: item.tableShape,
     ...(item.kind === 'shoe' ? {
       height: item.cabinetHeight ?? Math.max(shoeHeight.min, Math.min(shoeHeight.max, model.height ?? 93)),
       tiers: item.cabinetTiers ?? 3,
@@ -249,6 +262,8 @@ function furnitureOptions(room) {
   const kinds = room === 'library' ? ['kidtable', 'floorchair', 'shoe', 'bean', 'stool'] : ['studytable', 'studychair'];
   const options = matchFurniture(room).filter(({ productId, count }) => productId && count);
   options.push(...kinds.map((kind) => furnitureDraft(kind)));
+  options.push(...Object.entries(standaloneFurniture).map(([variant, { w, d }]) =>
+    ({ kind: 'stool', productId: '', variant, w, h: d })));
   return options;
 }
 
@@ -307,19 +322,20 @@ function furnitureSvg(item, room, allItems, mat) {
   const invalid = !furnitureFits(room, item, allItems, mat);
   const font = room === 'library' ? 15 : 11;
   const width = Math.min(item.w, item.h);
-  const color = model.finish?.color || type.color;
+  const color = model.finish?.color || model.customColor || type.color;
   const luminance = [1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16));
   const dark = .213 * luminance[0] + .715 * luminance[1] + .072 * luminance[2] < 125;
   const ellipse = isTable(item.kind) && (model.tableShape === 'round' || (!model.tableShape && model.shape === 'oval'));
   const shape = ellipse ? `<ellipse cx="${item.w / 2}" cy="${item.h / 2}" rx="${item.w / 2}" ry="${item.h / 2}"`
     : `<rect width="${item.w}" height="${item.h}" rx="${type.round ? width * .35 : isTable(item.kind) && model.tableShape === 'rectangle' ? 0 : 5}"`;
-  const accessible = esc(`${furnitureProduct(item)?.name || type.label}, ${centimetres(item.w)} × ${centimetres(item.h)}, 왼쪽 ${item.x} cm, 위쪽 ${item.y} cm`);
+  const accessible = esc(`${furnitureLabel(item)}, ${centimetres(item.w)} × ${centimetres(item.h)}, 왼쪽 ${item.x} cm, 위쪽 ${item.y} cm`);
+  const short = model.shape === 'coat-stand' ? '옷걸이' : model.shape === 'doll' ? '인형' : type.short;
   return `<g class="placed-item ${selected ? 'is-current' : ''} ${invalid ? 'collision' : ''}"
     data-furniture="${esc(item.id)}" transform="translate(${item.x} ${item.y})"
     tabindex="0" role="button" aria-pressed="${selected}" aria-label="${accessible}">
     <title>${accessible}</title>
     ${shape} class="furniture-footprint" fill="${color}"/>
-    ${item.kind === 'shoe' || (item.w >= 31 && item.h >= 30) ? svgLabel(type.short, item.w / 2, item.h / 2, Math.min(font, item.w / (type.short.length + .18)), dark && !invalid ? 'light-furniture-label' : '') : ''}
+    ${item.kind === 'shoe' || model.shape === 'doll' || (item.w >= 31 && item.h >= 30) ? svgLabel(short, item.w / 2, item.h / 2, Math.min(font, item.w / (short.length + .18)), dark && !invalid ? 'light-furniture-label' : '') : ''}
     </g>`;
 }
 
@@ -426,6 +442,79 @@ function matControls() {
   </section>`;
 }
 
+function furnitureHsv(hex) {
+  const [red, green, blue] = [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255);
+  const value = Math.max(red, green, blue);
+  const delta = value - Math.min(red, green, blue);
+  const hue = !delta ? 0 : value === red ? ((green - blue) / delta + 6) % 6 :
+    value === green ? (blue - red) / delta + 2 : (red - green) / delta + 4;
+  return { hue: hue * 60, saturation: value ? delta / value : 0, value };
+}
+
+function furnitureHsvHex({ hue, saturation, value }) {
+  const sector = (hue % 360) / 60;
+  const chroma = value * saturation;
+  const x = chroma * (1 - Math.abs(sector % 2 - 1));
+  const channels = [[chroma, x, 0], [x, chroma, 0], [0, chroma, x],
+    [0, x, chroma], [x, 0, chroma], [chroma, 0, x]][Math.floor(sector)];
+  return '#' + channels.map((channel) => Math.round((channel + value - chroma) * 255).toString(16).padStart(2, '0')).join('');
+}
+
+function colorPlaneStyle({ hue, saturation, value }) {
+  return `--hue:${hue};--color-x:${saturation * 100}%;--color-y:${(1 - value) * 100}%`;
+}
+
+function furnitureColorControls(color) {
+  const { hue, saturation, value } = furnitureHsv(color);
+  return `<details id="furniture-color-details" class="furniture-color-details">
+    <summary>색상 세부 조정</summary>
+    <form id="furniture-color-form" class="furniture-color-form">
+      <div id="furniture-color-plane" class="furniture-color-plane" tabindex="0" role="group"
+        aria-label="색상 팔레트 · 채도와 밝기" aria-describedby="furniture-color-help"
+        data-saturation="${saturation}" data-value="${value}" style="${colorPlaneStyle({ hue, saturation, value })}">
+        <span aria-hidden="true"></span>
+      </div>
+      <p id="furniture-color-help" class="visually-hidden">끌거나 화살표 키로 채도와 밝기를 조정하세요.</p>
+      <label class="plan-field">색조
+        <input id="furniture-color-hue" type="range" min="0" max="360" step="0.1" value="${hue}">
+      </label>
+      <label class="plan-field">HEX 색상 코드
+        <div class="finish-picker">
+          <i id="furniture-color-preview" aria-hidden="true" style="--swatch:${color}"></i>
+          <input id="furniture-color-hex" type="text" value="${color}" maxlength="12" autocomplete="off" spellcheck="false" required>
+        </div>
+      </label>
+      <div class="furniture-actions">
+        <button id="apply-furniture-color" class="secondary" type="submit">색상 적용</button>
+        <button class="text-button" type="submit" value="reset" formnovalidate>색상 초기화</button>
+      </div>
+    </form>
+  </details>`;
+}
+
+function paintFurnitureColor(hsv, color) {
+  const plane = byId('furniture-color-plane');
+  plane.dataset.saturation = hsv.saturation;
+  plane.dataset.value = hsv.value;
+  plane.style.cssText = colorPlaneStyle(hsv);
+  byId('furniture-color-preview').style.setProperty('--swatch', color);
+}
+
+function updateFurniturePalette(saturation, value) {
+  const hsv = { hue: Number(byId('furniture-color-hue').value), saturation, value };
+  const hex = byId('furniture-color-hex');
+  hex.value = furnitureHsvHex(hsv);
+  hex.setCustomValidity('');
+  paintFurnitureColor(hsv, hex.value);
+}
+
+function choosePalettePoint(event, plane) {
+  const bounds = plane.getBoundingClientRect();
+  const clamp = (value) => Math.max(0, Math.min(1, value));
+  updateFurniturePalette(clamp((event.clientX - bounds.left) / bounds.width),
+    clamp(1 - (event.clientY - bounds.top) / bounds.height));
+}
+
 function furnitureInspector(room) {
   const item = plannerItems().find((furniture) => furniture.id === selectedFurniture[room]);
   if (!item) return '<p class="plan-note">배치 화면에서 가구를 선택하면 모양, 색상, 치수를 조정할 수 있습니다.</p>';
@@ -433,12 +522,14 @@ function furnitureInspector(room) {
   const product = furnitureProduct(item);
   const photo = imageUrl(product?.image || '');
   const model = placedModel(item, productModel(product, item.kind));
+  const appearance = state.panel === 'scene' && currentRoomScene ? currentRoomScene.furnitureAppearance(item, product) : model;
+  const color = appearance.finish?.color || appearance.color || furnitureTypes[item.kind].color;
   const round = item.tableShape === 'round';
   const cabinet = item.kind === 'shoe';
   const options = state.products.filter((candidate) => productKind(candidate) === item.kind);
   const conflict = furnitureFits(room, item, plannerItems(), state.planner.mat) ? '' : '<p class="plan-warning plan-note">이 가구가 문 또는 다른 가구와 간섭합니다. 위치를 조정하세요.</p>';
   return `<div class="furniture-inspector">
-    <div class="inspector-title"><strong>${esc(product?.name || label)}</strong><span>왼쪽 ${item.x} cm · 위쪽 ${item.y} cm</span></div>
+    <div class="inspector-title"><strong>${esc(furnitureLabel(item, product))}</strong><span>왼쪽 ${item.x} cm · 위쪽 ${item.y} cm</span></div>
     ${options.length ? `<label class="plan-field">배치 상품
       <select id="furniture-product"><option value="">기본 ${label} 모델</option>
         ${options.map((option) => `<option value="${esc(option.id)}" ${product?.id === option.id ? 'selected' : ''}>${esc(option.name)}</option>`).join('')}
@@ -451,13 +542,14 @@ function furnitureInspector(room) {
           ${Object.entries(tableShapes).map(([key, text]) => `<option value="${key}" ${item.tableShape === key ? 'selected' : ''}>${text}</option>`).join('')}
         </select></label>` : ''}
       <label class="plan-field">색상·마감
-        <div class="finish-picker"><i aria-hidden="true" style="--swatch:${model.finish?.color || model.color || furnitureTypes[item.kind].color}"></i>
+        <div class="finish-picker"><i aria-hidden="true" style="--swatch:${color}"></i>
           <select id="furniture-finish"><option value="">기본 색상·마감</option>
             ${Object.entries(furnitureFinishes).map(([key, finish]) => `<option value="${key}" ${item.finish === key ? 'selected' : ''}>${finish.label}</option>`).join('')}
           </select>
         </div>
       </label>
     </div>
+    ${furnitureColorControls(color)}
     ${cabinet ? '<p class="plan-note">뒤판이 있고 앞이 열린 신발장</p>' : ''}
     <form id="furniture-size" class="inspector-form">
       ${numberField('furniture-width', round ? '지름' : '가로', item.w, 15, 300, 'cm')}
@@ -525,8 +617,8 @@ function layoutPanel(scene = false) {
         <section class="plan-card furniture-card" aria-label="가구 배치 도구">
           <div class="plan-card-title"><div><h3>가구</h3><p id="furniture-count">${furnitureCount(room)}</p></div></div>
           <div class="furniture-tools">
-            <select id="add-furniture-kind" aria-label="추가할 가구">${options.map(({ kind, productId }, index) =>
-    `<option value="${index}">${esc(furnitureProduct({ kind, productId })?.name || furnitureTypes[kind].label)}</option>`).join('')}</select>
+            <select id="add-furniture-kind" aria-label="추가할 가구">${options.map((option, index) =>
+    `<option value="${index}">${esc(furnitureLabel(option))}</option>`).join('')}</select>
             <button class="secondary" type="button" data-plan-action="add-furniture">${icon('plus')}가구 추가</button>
           </div>
           <div class="furniture-actions">
@@ -805,9 +897,9 @@ function runPlanAction(action) {
     case 'add-furniture': {
       const option = furnitureOptions(room)[Number(byId('add-furniture-kind').value)];
       if (!option) return;
-      const { kind, productId, w, h } = option;
+      const { kind, productId, w, h, variant } = option;
       const { width, depth } = floorPlans[room];
-      const draft = { id: crypto.randomUUID(), kind, productId, w, h, rotation: 0 };
+      const draft = { id: crypto.randomUUID(), kind, productId, w, h, rotation: 0, ...(variant ? { variant } : {}) };
       const next = room === 'library' && kind === 'shoe' ? libraryShoePosition(draft, items, mat)
         : bestPosition(room, draft, items, mat, [width / 2, depth / 2], false);
       if (!next || items.length >= 120) {
@@ -993,17 +1085,47 @@ function bindPlanner() {
   workspace.addEventListener('pointermove', moveFurnitureDrag);
   workspace.addEventListener('pointerup', stopFurnitureDrag);
   workspace.addEventListener('pointercancel', stopFurnitureDrag);
+  workspace.addEventListener('pointerdown', (event) => {
+    const plane = event.target.closest('#furniture-color-plane');
+    if (!plane || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    plane.focus({ preventScroll: true });
+    plane.setPointerCapture(event.pointerId);
+    choosePalettePoint(event, plane);
+  });
+  workspace.addEventListener('pointermove', (event) => {
+    const plane = event.target.closest('#furniture-color-plane');
+    if (plane?.hasPointerCapture(event.pointerId)) choosePalettePoint(event, plane);
+  });
   workspace.addEventListener('input', (event) => {
-    if (event.target.id.startsWith('mat-')) saveMatField(event.target);
+    const input = event.target;
+    if (input.id.startsWith('mat-')) saveMatField(input);
+    if (input.id === 'furniture-color-hue') {
+      const { saturation, value } = byId('furniture-color-plane').dataset;
+      updateFurniturePalette(Number(saturation), Number(value));
+    }
+    if (input.id === 'furniture-color-hex') {
+      const color = furnitureHex(input.value);
+      input.setCustomValidity(color ? '' : 'HEX 색상 코드를 입력하세요. 예: #ffdc68');
+      if (color) {
+        const hsv = furnitureHsv(color);
+        byId('furniture-color-hue').value = hsv.hue;
+        paintFurnitureColor(hsv, color);
+      }
+    }
   });
   workspace.addEventListener('change', (event) => {
     const input = event.target;
     if (['furniture-product', 'furniture-shape', 'furniture-finish'].includes(input.id)) {
       const item = selectedItem();
       if (item) {
+        const openColors = byId('furniture-color-details').open;
         const next = { ...item };
         if (input.id === 'furniture-product') next.productId = input.value;
-        if (input.id === 'furniture-finish') next.finish = input.value || undefined;
+        if (input.id === 'furniture-finish') {
+          next.finish = input.value || undefined;
+          delete next.finishColor;
+        }
         if (input.id === 'furniture-shape') {
           next.tableShape = input.value || undefined;
           if (next.tableShape === 'round') {
@@ -1014,6 +1136,7 @@ function bindPlanner() {
           }
         }
         if (!replaceFurniture(item, next)) redrawFloor();
+        byId('furniture-color-details').open = openColors;
         byId(input.id)?.focus({ preventScroll: true });
       }
       return;
@@ -1024,6 +1147,24 @@ function bindPlanner() {
     if (Object.hasOwn(mat, key)) input.value = mat[key] ?? '';
   });
   workspace.addEventListener('submit', (event) => {
+    if (event.target.id === 'furniture-color-form') {
+      event.preventDefault();
+      const item = selectedItem();
+      if (!item) return;
+      const next = { ...item };
+      if (event.submitter?.value === 'reset') {
+        delete next.finishColor;
+      } else {
+        const color = furnitureHex(byId('furniture-color-hex').value);
+        if (!color) return;
+        next.finishColor = color;
+      }
+      if (replaceFurniture(item, next)) {
+        byId('furniture-color-details').open = true;
+        byId('apply-furniture-color').focus({ preventScroll: true });
+      }
+      return;
+    }
     if (event.target.id !== 'furniture-size') return;
     event.preventDefault();
     const item = selectedItem();
@@ -1046,6 +1187,16 @@ function bindPlanner() {
     if (replaceFurniture(item, next)) byId('furniture-size')?.querySelector('button[type="submit"]')?.focus({ preventScroll: true });
   });
   workspace.addEventListener('keydown', (event) => {
+    if (event.target.id === 'furniture-color-plane') {
+      const movement = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, -1], ArrowUp: [0, 1] }[event.key];
+      if (!movement) return;
+      event.preventDefault();
+      const step = event.shiftKey ? .1 : .01;
+      const { saturation, value } = event.target.dataset;
+      updateFurniturePalette(Math.max(0, Math.min(1, Number(saturation) + movement[0] * step)),
+        Math.max(0, Math.min(1, Number(value) + movement[1] * step)));
+      return;
+    }
     const node = event.target.closest('[data-furniture]');
     if (!node) return;
     const item = plannerItems().find((candidate) => candidate.id === node.dataset.furniture);

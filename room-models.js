@@ -500,16 +500,71 @@ function backedStool(parent, w, d, height, seat, surface, legs, outline) {
   addBox(parent, surface, 0, height - backHeight * .15, d * .36, w * .88, backHeight * .30, post).name = 'stool-back-rail';
 }
 
+function coatStand(parent, w, d, height, material) {
+  const baseHeight = Math.min(.045, height * .07);
+  const poleWidth = Math.min(.045, w * .16, d * .16);
+  const hookRadius = poleWidth * .21;
+  roundTop(parent, material, w * .96, d * .96, baseHeight, baseHeight / 2).name = 'coat-stand-base';
+  roundTop(parent, material, poleWidth, poleWidth, height, height / 2).name = 'coat-stand-pole';
+
+  for (let i = 0; i < 6; i++) {
+    const angle = i * Math.PI / 3;
+    const reach = i % 2 ? .33 : .44;
+    const x = Math.cos(angle) * w * reach;
+    const z = Math.sin(angle) * d * reach;
+    const y = height * (i % 2 ? .74 : .86);
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, y, 0),
+      new THREE.Vector3(x * .72, y + height * .032, z * .72),
+      new THREE.Vector3(x, y + height * .061, z),
+      new THREE.Vector3(x, y + height * .084, z),
+    ]);
+    const hook = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, hookRadius, 8, false), material);
+    hook.name = 'coat-stand-hook';
+    parent.add(hook);
+    addEllipsoid(parent, material, x, y + height * .084, z, hookRadius * 1.32, hookRadius * 1.32, hookRadius * 1.32);
+  }
+}
+
+function doll(parent, w, d, height, material, ears) {
+  const headY = height * (ears === 'long' ? .68 : .79);
+  const headRadius = height * (ears === 'long' ? .15 : .18);
+  const face = solid('#503d38');
+  addEllipsoid(parent, material, 0, height * .38, 0, w * .29, height * .25, d * .33).name = 'doll-body';
+  addEllipsoid(parent, material, 0, headY, -d * .055, w * .33, headRadius, d * .35).name = 'doll-head';
+  for (const side of [-1, 1]) {
+    const arm = addEllipsoid(parent, material, side * w * .32, height * .39, 0, w * .125, height * .155, d * .18);
+    arm.rotation.z = side * .38;
+    arm.name = 'doll-arm';
+    addEllipsoid(parent, material, side * w * .21, height * .106, -d * .15, w * .16, height * .106, d * .30).name = 'doll-leg';
+    if (ears) {
+      const long = ears === 'long';
+      const ear = addEllipsoid(parent, material, side * w * (long ? .17 : .25),
+        headY + height * (long ? .18 : .125), -d * .04, w * .095, height * (long ? .135 : .065), d * .095);
+      ear.rotation.z = -side * .17;
+      ear.name = 'doll-ear';
+    }
+    addEllipsoid(parent, face, side * w * .13, headY + headRadius * .13, -d * .375, w * .034, height * .021, d * .033).name = 'doll-eye';
+  }
+  addEllipsoid(parent, face, 0, headY - headRadius * .28, -d * .407, w * .044, height * .026, d * .039).name = 'doll-nose';
+}
+
 function stool(parent, w, d, type, palette, model, finish) {
   const color = model.color || type.color;
   const upholstered = ['fleece', 'fabric'].includes(model.material);
   const plastic = model.material === 'plastic';
   const surface = finish || (upholstered ? upholsteryMaterial(color, model.material === 'fleece')
-    : model.material === 'wood' ? woodMaterial(color) : solid(color, plastic ? .57 : .75));
+    : model.material === 'wood' ? woodMaterial(color) : solid(color, model.material === 'metal' ? .38 : plastic ? .57 : .75));
   const legs = finish || (upholstered || !model.material ? palette.edge : surface);
   const height = metres(model.height || 31);
   const seat = Math.min(height * .92, metres(model.seatHeight ?? (model.height || 31) * .56));
   switch (model.shape) {
+    case 'coat-stand':
+      coatStand(parent, w, d, height, surface);
+      break;
+    case 'doll':
+      doll(parent, w, d, height, surface, model.dollEars);
+      break;
     case 'animal':
       animalStool(parent, w, d, height, surface, legs, model.material === 'fleece');
       break;
