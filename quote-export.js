@@ -1,0 +1,387 @@
+'use strict';
+
+const quoteFormats = {
+  pdf: { label: 'PDF', library: '/vendor/jspdf.umd.min.js' },
+  xlsx: { label: '엑셀', library: '/vendor/exceljs.min.js' },
+  png: { label: '이미지' },
+};
+const quoteFontUrl = '/vendor/NanumGothic-Regular.ttf';
+const quoteFontName = 'QuoteNanum';
+const quoteLibraries = new Map();
+let quoteFontLoad;
+
+function quoteExportReport() {
+  const scope = byId('quote-export-scope').value;
+  const site = byId('quote-export-site').value || 'all';
+  const scopes = scope === 'both' ? ['library', 'study'] : [scope];
+  const lines = scopes.flatMap((room) => quoteCategories(room).flatMap((category) =>
+    quoteGroup(category).filter((line) => line.count > 0 || line.installation > 0).map((line) => ({
+      ...line, room: views[room], category: categories[category].label,
+      installation: line.installation ?? 0, subtotal: linePrice(line),
+      missing: line.count > 0 && line.product.price == null,
+    }))));
+  const sites = groupByPurchaseSite(lines, (line) => line.product);
+  const groups = site === 'all' ? sites : sites.filter((group) => group.key === site);
+  for (const group of groups) {
+    group.subtotal = group.items.reduce((total, row) => total + row.subtotal, 0);
+    group.missing = group.items.filter((row) => row.missing).length;
+  }
+  return {
+    scope: scope === 'both' ? '작은도서관·스터디룸' : views[scope],
+    mode: scopes.includes('study') ? studyModes[state.studyMode].label : '',
+    site: site !== 'all' && groups.length ? groups[0].label : '',
+    details: byId('quote-export-details').checked,
+    date: today(), sites, groups,
+    total: groups.reduce((value, group) => value + group.subtotal, 0),
+    missing: groups.reduce((value, group) => value + group.missing, 0),
+    count: groups.reduce((value, group) => value + group.items.length, 0),
+  };
+}
+
+function updateQuoteExport(refreshSites = false) {
+  if (refreshSites) {
+    const select = byId('quote-export-site');
+    const selected = select.value;
+    const { sites } = quoteExportReport();
+    select.replaceChildren(new Option('전체 사이트', 'all'), ...sites.map(({ key, label }) => new Option(label, key)));
+    if (sites.some(({ key }) => selected === key)) select.value = selected;
+  }
+  const { count, total, missing } = quoteExportReport();
+  byId('quote-export-summary').textContent = count
+    ? `${count}개 품목 · 합계 ${money(total)}${missing ? ` · 단가 미확인 ${missing}건 제외` : ''}`
+    : '내보낼 견적이 없습니다. 구매 견적에서 상품과 수량을 선택하세요.';
+  byId('quote-export-download').disabled = !count;
+  byId('quote-export-error').hidden = true;
+}
+
+function openQuoteExport() {
+  const scope = scopeForQuote();
+  byId('quote-export-scope').value = scope;
+  byId('quote-export-site').value = 'all';
+  updateQuoteExport(true);
+  byId('quote-export-dialog').showModal();
+}
+
+function loadQuoteLibrary(path) {
+  if (!quoteLibraries.has(path)) {
+    quoteLibraries.set(path, new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = path;
+      script.onload = resolve;
+      script.onerror = () => {
+        quoteLibraries.delete(path);
+        script.remove();
+        reject(new Error('파일 생성 기능을 불러오지 못했습니다. 다시 시도해 주세요.'));
+      };
+      document.head.append(script);
+    }));
+  }
+  return quoteLibraries.get(path);
+}
+
+function loadQuoteFont() {
+  quoteFontLoad ??= (async () => {
+    const response = await fetch(quoteFontUrl);
+    if (!response.ok) throw new Error('견적서 한글 글꼴을 불러오지 못했습니다.');
+    const bytes = await response.arrayBuffer();
+    const face = new FontFace(quoteFontName, bytes);
+    document.fonts.add(await face.load());
+    return bytes;
+  })().catch((error) => {
+    quoteFontLoad = null;
+    throw error;
+  });
+  return quoteFontLoad;
+}
+
+function quoteSpecifications(product) {
+  const model = product.model || {};
+  const dimensions = [['가로', model.width], ['세로', model.depth], ['높이', model.height]]
+    .filter(([, value]) => value).map(([label, value]) => `${label} ${value}cm`);
+  return [product.seats ? `${product.seats}인용` : '', ...dimensions].filter(Boolean).join(' · ');
+}
+
+const reportWidth = 800;
+const reportHeight = 1131;
+const reportMargin = 42;
+const reportInk = '#26352c';
+const reportGreen = '#315643';
+const reportMuted = '#536559';
+const reportRule = '#e1e8e1';
+const reportColumnEnds = [444, 548, 647, 747];
+const reportColumnTitles = ['수량', '단가 (원)', '시공비 (원)', '소계 (원)'];
+
+function wrapReportText(context, value, width) {
+  return String(value).split('\n').flatMap((paragraph) => {
+    const lines = [];
+    let line = '';
+    for (const word of paragraph.trim().split(/\s+/)) {
+      const candidate = line ? line + ' ' + word : word;
+      if (context.measureText(candidate).width <= width) {
+        line = candidate;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = '';
+      for (const character of word) {
+        if (line && context.measureText(line + character).width > width) {
+          lines.push(line);
+          line = '';
+        }
+        line += character;
+      }
+    }
+    if (line || !lines.length) lines.push(line);
+    return lines;
+  });
+}
+
+function quoteReportPages(report) {
+  const context = document.createElement('canvas').getContext('2d');
+  const pages = [];
+  let page;
+  let y;
+  const setFont = (size) => { context.font = `${size}px "${quoteFontName}"`; };
+  const wrapped = (value, width, size) => {
+    setFont(size);
+    return wrapReportText(context, value, width);
+  };
+  const rectangle = (x, top, width, height, color) => page.push({ shape: 'rectangle', x, y: top, width, height, color });
+  const text = (value, x, baseline, size, color = reportInk, options = {}) => {
+    value = String(value);
+    setFont(size);
+    const measured = context.measureText(value).width;
+    const fitted = Math.max(8, Math.min(size, size * (options.width || measured || 1) / (measured || 1)));
+    page.push({ shape: 'text', value, x, y: baseline, size: fitted, color,
+      align: options.align || 'left', link: options.link, width: measured * fitted / size });
+  };
+  const columns = (values, baseline, size, color) => values.forEach((value, index) =>
+    text(value, reportColumnEnds[index], baseline, size, color, { align: 'right', width: 93 }));
+  const newPage = () => {
+    page = [];
+    pages.push(page);
+    rectangle(0, 0, reportWidth, reportHeight, '#ffffff');
+    rectangle(0, 0, reportWidth, 10, reportGreen);
+    text('롯데캐슬그랑파르크', reportMargin, 54, 17, reportGreen);
+    text('공간 구성 견적', reportMargin, 96, 35);
+    text(report.date, reportWidth - reportMargin, 57, 15, reportMuted, { align: 'right' });
+    text([report.scope, report.mode, report.site].filter(Boolean).join(' · '), reportMargin, 126, 15, reportMuted);
+    rectangle(reportMargin, 146, reportWidth - reportMargin * 2, 64, '#ebf2ec');
+    text(`예상 합계  ·  ${report.count}개 품목`, reportMargin + 15, 176, 15, reportGreen);
+    text(money(report.total), reportWidth - reportMargin - 15, 183, 27, reportGreen, { align: 'right' });
+    if (report.missing) text(`단가 미확인 ${report.missing}건은 자재비 합계에서 제외`, reportMargin + 15, 196, 12, reportMuted);
+    rectangle(reportMargin, 223, reportWidth - reportMargin * 2, 33, '#f3f6f3');
+    text('공간 · 품목 및 상품명', reportMargin + 10, 245, 14, reportGreen);
+    columns(reportColumnTitles, 245, 13, reportGreen);
+    y = 267;
+  };
+  const siteHeading = (group, continued) => {
+    rectangle(reportMargin, y, reportWidth - reportMargin * 2, 28, '#e7efe8');
+    text(group.label + (continued ? ' · 계속' : ''), reportMargin + 10, y + 19, 15, reportGreen, { width: 444 });
+    text(`사이트 소계 ${money(group.subtotal)}`, reportColumnEnds[3], y + 19, 14, reportGreen, { align: 'right', width: 250 });
+    y += 35;
+  };
+
+  newPage();
+  for (const group of report.groups) {
+    let continued = false;
+    for (const line of group.items) {
+      const { product } = line;
+      const title = wrapped(product.name, 335, 16);
+      const descriptions = report.details ? [
+        [product.store && product.store !== group.label ? `판매처  ${product.store}` : '', ''],
+        [quoteSpecifications(product), ''],
+        [product.note ? `옵션·배송 메모  ${product.note}` : '', ''],
+        [product.date ? `가격 확인일  ${product.date}` : '', ''],
+        [webUrl(product.url), webUrl(product.url)],
+      ].flatMap(([value, link]) => value ? wrapped(value, 685, 13).map((part) => ({ part, link })) : []) : [];
+      const height = Math.max(55, 35 + title.length * 19) + descriptions.length * 18 + (descriptions.length ? 6 : 0);
+      const needsHeading = !continued || y + height > 1050;
+      if (y + height + (needsHeading ? 35 : 0) > 1050) {
+        newPage();
+        siteHeading(group, continued);
+      } else if (!continued) {
+        siteHeading(group, false);
+      }
+      text(`${line.room} · ${line.category}`, reportMargin + 10, y + 17, 12, reportMuted);
+      title.forEach((part, index) => text(part, reportMargin + 10, y + 39 + index * 19, 16));
+      const number = (value) => koreanNumber.format(value);
+      columns([number(line.count), product.price == null ? '미확인' : number(product.price),
+        line.installation ? number(line.installation) : '–',
+        line.missing ? line.installation ? `${number(line.subtotal)}+` : '미산정' : number(line.subtotal)], y + 36, 15, reportInk);
+      const detailStart = y + Math.max(55, 35 + title.length * 19);
+      descriptions.forEach(({ part, link }, index) => text(part, reportMargin + 10, detailStart + index * 18, 13,
+        link ? '#245c83' : reportMuted, { link }));
+      y += height;
+      rectangle(reportMargin, y - 2, reportWidth - reportMargin * 2, 1, reportRule);
+      continued = true;
+    }
+    y += 8;
+  }
+
+  pages.forEach((commands, index) => {
+    page = commands;
+    rectangle(reportMargin, 1071, reportWidth - reportMargin * 2, 1, reportRule);
+    text('견적 금액은 원화 기준이며 배송비와 별도 옵션은 판매처 조건을 확인하세요.', reportMargin, 1094, 12, reportMuted);
+    text(`${index + 1} / ${pages.length}`, reportWidth - reportMargin, 1094, 12, reportMuted, { align: 'right' });
+  });
+  return pages;
+}
+
+function quotePdf(pages, fontBytes) {
+  const { jsPDF } = window.jspdf;
+  const document = new jsPDF({ unit: 'pt', format: 'a4', putOnlyUsedFonts: true, compress: true });
+  const bytes = new Uint8Array(fontBytes);
+  let raw = '';
+  for (let offset = 0; offset < bytes.length; offset += 8192) raw += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  document.addFileToVFS('QuoteNanum.ttf', btoa(raw));
+  document.addFont('QuoteNanum.ttf', quoteFontName, 'normal');
+  document.setFont(quoteFontName);
+  document.setProperties({ title: '롯데캐슬그랑파르크 공간 구성 견적' });
+  const scale = document.internal.pageSize.getWidth() / reportWidth;
+  pages.forEach((page, index) => {
+    if (index) document.addPage();
+    for (const command of page) {
+      const { x, y, width, height, size, align, value, color, link } = command;
+      if (command.shape === 'rectangle') {
+        document.setFillColor(color);
+        document.rect(x * scale, y * scale, width * scale, height * scale, 'F');
+      } else {
+        document.setFontSize(size * scale);
+        document.setTextColor(color);
+        document.text(value, x * scale, y * scale, { align });
+        if (link) document.link(x * scale, (y - size) * scale, width * scale, (size + 3) * scale, { url: link });
+      }
+    }
+  });
+  return document.output('blob');
+}
+
+function quotePng(page) {
+  const canvas = document.createElement('canvas');
+  canvas.width = reportWidth * 2;
+  canvas.height = reportHeight * 2;
+  const context = canvas.getContext('2d');
+  context.scale(2, 2);
+  for (const command of page) {
+    const { x, y, width, height, size, align, value, color } = command;
+    context.fillStyle = color;
+    if (command.shape === 'rectangle') {
+      context.fillRect(x, y, width, height);
+    } else {
+      context.font = `${size}px "${quoteFontName}"`;
+      context.textAlign = align;
+      context.fillText(value, x, y);
+    }
+  }
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => {
+    canvas.width = canvas.height = 1;
+    if (blob) resolve(blob);
+    else reject(new Error('견적 이미지를 생성할 수 없습니다.'));
+  }, 'image/png'));
+}
+
+async function quoteWorkbook(report) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('품목별 견적', { views: [{ state: 'frozen', ySplit: 1 }] });
+  const columns = [
+    ['구매 사이트', 18], ['공간', 16], ['품목', 19], ['상품명', 48], ['수량', 9],
+    ['단가 (원)', 15], ['시공비 (원)', 15], ['소계 (원)', 16], ['가격 상태', 18],
+  ];
+  if (report.details) columns.push(['판매처', 20], ['사양', 32], ['옵션·배송 메모', 53], ['가격 확인일', 15], ['구매 링크', 51]);
+  sheet.columns = columns.map(([header, width]) => ({ header, width }));
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: report.count + 1, column: columns.length } };
+  for (const group of report.groups) for (const { product, room, category, count, installation, subtotal, missing } of group.items) {
+    const data = [group.label, room, category, product.name, count, product.price ?? null, installation, subtotal,
+      missing ? '단가 미확인' : '확인'];
+    if (report.details) {
+      const url = webUrl(product.url);
+      data.push(product.store || '', quoteSpecifications(product), product.note || '', product.date || '',
+        url ? { text: url, hyperlink: url } : '');
+    }
+    const row = sheet.addRow(data);
+    if (report.details && webUrl(product.url)) row.getCell(14).font = { color: { argb: 'FF245C83' }, underline: true };
+    const estimatedLines = Math.max(product.name.length / 25, report.details ? (product.note || '').length / 26 : 0);
+    row.height = Math.max(27, Math.min(180, Math.ceil(estimatedLines) * 15 + 8));
+  }
+  [6, 7, 8].forEach((index) => { sheet.getColumn(index).numFmt = '#,##0"원"'; });
+
+  const summary = workbook.addWorksheet('사이트별 합계');
+  summary.columns = [{ width: 26 }, { width: 16 }, { width: 24 }, { width: 22 }];
+  summary.addRow(['롯데캐슬그랑파르크 공간 구성 견적']);
+  summary.mergeCells('A1:D1');
+  summary.addRow(['작성일', report.date]);
+  summary.addRow(['공간', [report.scope, report.mode].filter(Boolean).join(' · ')]);
+  summary.addRow(['구매 사이트', '품목 수', '단가 미확인', '소계 (원)']);
+  report.groups.forEach(({ label, items, missing, subtotal }) => summary.addRow([label, items.length, missing, subtotal]));
+  const total = summary.addRow(['예상 합계', report.count, report.missing, report.total]);
+  summary.getColumn(4).numFmt = '#,##0"원"';
+  summary.addRow(['단가 미확인 품목의 자재비는 합계에서 제외됩니다.']);
+  summary.mergeCells(`A${summary.rowCount}:D${summary.rowCount}`);
+  for (const grid of [sheet, summary]) grid.eachRow((row) => {
+    row.alignment = { vertical: 'middle', wrapText: true };
+    if (!row.height) row.height = 22;
+  });
+  for (const row of [sheet.getRow(1), summary.getRow(1), summary.getRow(4), total]) {
+    row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF315643' } };
+    row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    row.height = 26;
+  }
+  return new Blob([await workbook.xlsx.writeBuffer()],
+    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+async function saveQuoteExport(event) {
+  event.preventDefault();
+  const report = quoteExportReport();
+  if (!report.count) return;
+  const form = event.currentTarget;
+  const format = new FormData(form).get('quote-format');
+  const button = byId('quote-export-download');
+  const summary = byId('quote-export-summary');
+  const error = byId('quote-export-error');
+  const basename = [`롯데캐슬그랑파르크-견적`, report.scope, report.site, report.details ? '상세' : '기본', report.date]
+    .filter(Boolean).join('-').replace(/[\\/:*?"<>|]/g, '-');
+  const controls = form.querySelectorAll('input, select, button');
+  controls.forEach((control) => { control.disabled = true; });
+  error.hidden = true;
+  form.setAttribute('aria-busy', 'true');
+  summary.textContent = `${quoteFormats[format].label} 파일을 만드는 중입니다…`;
+  try {
+    const library = quoteFormats[format].library;
+    if (format === 'xlsx') {
+      await loadQuoteLibrary(library);
+      downloadFile(await quoteWorkbook(report), basename + '.xlsx');
+    } else {
+      const [fontBytes] = await Promise.all([loadQuoteFont(), library ? loadQuoteLibrary(library) : null]);
+      const pages = quoteReportPages(report);
+      if (format === 'pdf') {
+        downloadFile(quotePdf(pages, fontBytes), basename + '.pdf');
+      } else if (pages.length === 1) {
+        downloadFile(await quotePng(pages[0]), basename + '.png');
+      } else {
+        await loadQuoteLibrary('/vendor/fflate.min.js');
+        const images = {};
+        for (const [index, page] of pages.entries()) {
+          const image = await quotePng(page);
+          images[`견적-${String(index + 1).padStart(3, '0')}.png`] = new Uint8Array(await image.arrayBuffer());
+        }
+        downloadFile(new Blob([fflate.zipSync(images, { level: 0 })], { type: 'application/zip' }), basename + '-PNG.zip');
+      }
+    }
+    summary.textContent = `${quoteFormats[format].label} 내려받기를 시작했습니다.`;
+  } catch (failure) {
+    error.textContent = failure.message || '견적 파일을 만들지 못했습니다. 다시 시도해 주세요.';
+    error.hidden = false;
+  } finally {
+    controls.forEach((control) => { control.disabled = false; });
+    form.removeAttribute('aria-busy');
+    button.disabled = !quoteExportReport().count;
+  }
+}
+
+function bindQuoteExport() {
+  const form = byId('quote-export-form');
+  form.addEventListener('change', (event) => updateQuoteExport(event.target.id === 'quote-export-scope'));
+  form.addEventListener('submit', saveQuoteExport);
+}

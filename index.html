@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#eff1eb">
   <meta name="description" content="롯데캐슬그랑파르크 작은도서관과 스터디룸 가구 구매 견적">
   <title>공간 구성 견적 · 롯데캐슬그랑파르크</title>
-  <link rel="stylesheet" href="/style.css?v=8">
+  <link rel="stylesheet" href="/style.css?v=9">
   <link rel="stylesheet" href="/planner.css?v=7">
   <link rel="stylesheet" href="/room3d.css?v=7">
   <link rel="stylesheet" href="/guide.css?v=7">
@@ -15,7 +15,8 @@
   <script src="/room3d.js?v=7" defer></script>
   <script src="/guide.js?v=7" defer></script>
   <script src="/shared.js?v=8" defer></script>
-  <script src="/app.js?v=8" defer></script>
+  <script src="/quote-export.js?v=9" defer></script>
+  <script src="/app.js?v=9" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -150,6 +151,37 @@
         <button type="button" class="text-button" id="shared-logout">연결 해제</button>
       </div>
     </div>
+  </dialog>
+
+  <dialog id="quote-export-dialog" aria-labelledby="quote-export-title">
+    <div class="dialog-head">
+      <div><h2 id="quote-export-title">견적 내보내기</h2><p>견적에 담은 상품을 구매 사이트별로 정리합니다.</p></div>
+      <button type="button" class="icon-button" data-close="quote-export-dialog" aria-label="닫기"><span data-icon="close"></span></button>
+    </div>
+    <form id="quote-export-form">
+      <div class="form-columns">
+        <div><label for="quote-export-scope">공간</label><select id="quote-export-scope">
+          <option value="library">작은도서관</option><option value="study">스터디룸</option><option value="both">두 공간 전체</option>
+        </select></div>
+        <div><label for="quote-export-site">구매 사이트</label><select id="quote-export-site"></select></div>
+      </div>
+      <fieldset class="export-formats">
+        <legend>파일 형식</legend>
+        <label><input type="radio" value="pdf" name="quote-format" checked> PDF</label>
+        <label><input type="radio" value="png" name="quote-format"> 이미지 (PNG)</label>
+        <label><input type="radio" value="xlsx" name="quote-format"> 엑셀 (XLSX)</label>
+      </fieldset>
+      <label class="quote-export-details"><input id="quote-export-details" type="checkbox"> 구매 링크와 상세 정보 포함</label>
+      <p class="subtle">상세 정보에는 옵션·배송 메모, 사양, 가격 확인일이 포함됩니다.</p>
+      <p id="quote-export-summary" class="fetch-status" aria-live="polite"></p>
+      <p id="quote-export-error" class="fetch-status error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <div class="dialog-right">
+          <button type="button" class="secondary" data-close="quote-export-dialog">취소</button>
+          <button type="submit" class="primary" id="quote-export-download"><span data-icon="download"></span>내려받기</button>
+        </div>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="backup-dialog" aria-labelledby="backup-title">

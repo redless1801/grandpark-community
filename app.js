@@ -39,6 +39,11 @@ const studyModes = { ...studyItems, mixed: { label: '두 형태 함께' } };
 const matPlanLine = 'mat-installation-plan';
 const modelDimensions = { width: 15, depth: 15, height: 10 };
 const views = { library: '작은도서관', study: '스터디룸', pending: '확인 대기' };
+const retailerSites = {
+  'coupang.com': '쿠팡', 'ohou.se': '오늘의집', 'ikea.com': 'IKEA',
+  'soriana.co.kr': '소리안나', 'alzipmat.com': '알집매트', 'izip.kr': '아이집가구',
+  'plafarmmall.com': '플라팜', 'yogibo.kr': '요기보', 'gaggum.co.kr': '가꿈', 'bestuhlshop.com': '베스툴샵',
+};
 const categories = { ...libraryItems, ...studyItems, pending: { label: '품목 미지정' } };
 const storageKey = 'grandparc-procurement-v1';
 const koreanNumber = new Intl.NumberFormat('ko-KR');
@@ -51,6 +56,7 @@ const productDialog = byId('product-dialog');
 let state;
 let initial;
 let filter = 'all';
+const catalogueSite = { library: 'all', study: 'all', pending: 'all' };
 let editor;
 let toastTimer;
 let mobileQuoteExpanded = false;
@@ -72,6 +78,24 @@ function webUrl(value) {
   } catch {
     return '';
   }
+}
+
+function purchaseSite(product) {
+  const url = webUrl(product.url);
+  if (!url) return { key: 'direct', label: product.store || '직접 견적' };
+  const domain = new URL(url).hostname.replace(/^www\./, '');
+  const key = Object.keys(retailerSites).find((site) => domain === site || domain.endsWith('.' + site)) || domain;
+  return { key, label: retailerSites[key] || domain };
+}
+
+function groupByPurchaseSite(items, getProduct) {
+  const groups = new Map();
+  for (const item of items) {
+    const site = purchaseSite(getProduct(item));
+    if (!groups.has(site.key)) groups.set(site.key, { ...site, items: [] });
+    groups.get(site.key).items.push(item);
+  }
+  return Array.from(groups.values()).sort((a, b) => a.label.localeCompare(b.label, 'ko'));
 }
 
 function imageUrl(value) {
@@ -121,7 +145,11 @@ function quoteGroup(category) {
     const vendor = state.products.find((entry) => entry.id === mat.vendor);
     lines.push({
       productId: matPlanLine, count: purchaseQuantity(mat), installation: mat.installation,
-      product: { name: `${vendor ? vendor.name : '시공 매트'} · ${mat.width} × ${mat.depth} cm`, price: mat.price },
+      product: {
+        name: `${vendor ? vendor.name : '시공 매트'} · ${mat.width} × ${mat.depth} cm`,
+        price: mat.price, store: vendor?.store, url: vendor?.url, note: vendor?.note,
+        date: vendor?.price === mat.price ? vendor?.date : '',
+      },
     });
   }
   return lines;
@@ -310,14 +338,34 @@ function catalogHead(heading, description, length) {
   return `<div class="section-head"><div><h2>${heading}</h2><p>${description}</p></div><span class="count-label">${length}개 후보</span></div>`;
 }
 
+function arrangeCatalogue(products, renderItems = renderCards) {
+  const groups = groupByPurchaseSite(products, (product) => product);
+  const mode = catalogueSite[state.view];
+  const selected = groups.find((group) => group.key === mode);
+  if (mode !== 'grouped' && !selected) catalogueSite[state.view] = 'all';
+  const visibleItems = selected?.items ?? products;
+  const control = `<label class="catalogue-site-filter">구매 사이트
+    <select id="catalogue-site">
+      <option value="all">전체 사이트</option>
+      <option value="grouped" ${mode === 'grouped' ? 'selected' : ''}>사이트별 모아보기</option>
+      ${groups.map(({ key, label, items }) => `<option value="${esc(key)}" ${key === mode ? 'selected' : ''}>${esc(label)} (${items.length})</option>`).join('')}
+    </select>
+  </label>`;
+  const content = mode === 'grouped' && groups.length ? groups.map(({ label, items }) =>
+    `<section class="catalogue-site-group"><h3>${esc(label)} <span>${items.length}개</span></h3>${renderItems(items)}</section>`).join('')
+    : renderItems(visibleItems);
+  return { control, content, count: visibleItems.length };
+}
+
 function libraryCatalog() {
   const results = state.products.filter((p) => Object.hasOwn(libraryItems, p.category) && (filter === 'all' || p.category === filter));
+  const catalogue = arrangeCatalogue(results);
   const options = [['all', { label: '전체' }], ...Object.entries(libraryItems)];
   return `<section class="catalog" aria-label="작은도서관 상품 후보">
-    ${catalogHead('작은도서관', '한 품목에서 여러 상품을 선택하고 각각 수량을 조정할 수 있습니다.', results.length)}
+    ${catalogHead('작은도서관', '한 품목에서 여러 상품을 선택하고 각각 수량을 조정할 수 있습니다.', catalogue.count)}
     <div class="filters" aria-label="품목 필터">${options.map(([key, item]) =>
     `<button type="button" class="pill" data-filter="${key}" aria-pressed="${filter === key}">${item.label}</button>`).join('')}</div>
-    ${renderCards(results)}
+    ${catalogue.control}${catalogue.content}
   </section>`;
 }
 
@@ -333,28 +381,33 @@ function scenarioCaption(mode) {
 
 function studyCatalog() {
   const results = state.products.filter((p) => studyCategories().includes(p.category));
+  const catalogue = arrangeCatalogue(results);
   return `<section class="catalog" aria-label="스터디룸 상품 후보">
-    ${catalogHead('스터디룸', '기존 의자 활용 · 8석 기준으로 테이블을 조합하세요.', results.length)}
+    ${catalogHead('스터디룸', '기존 의자 활용 · 8석 기준으로 테이블을 조합하세요.', catalogue.count)}
     <div class="comparison" aria-label="스터디룸 형태">
       ${Object.entries(studyModes).map(([key, item]) =>
         `<button type="button" class="scenario" data-mode="${key}" aria-pressed="${state.studyMode === key}">
           <strong>${item.label}</strong><small id="scenario-${key}">${scenarioCaption(key)}</small>
         </button>`).join('')}
-    </div>${renderCards(results)}
+    </div>${catalogue.control}${catalogue.content}
   </section>`;
 }
 
-function pendingCatalog() {
-  const results = pendingProducts();
-  return `<section class="catalog" aria-label="확인 대기 상품">
-    ${catalogHead('확인 대기', '품목, 단가, 사진 정보가 빠진 링크를 확인하고 보완하세요.', results.length)}
-    ${results.length ? `<div class="pending-list">${results.map((p) =>
+function pendingCards(results) {
+  return results.length ? `<div class="pending-list">${results.map((p) =>
     `<article class="pending-row"><div><h3>${esc(p.name)}</h3><p>${esc(p.note || '추가 확인이 필요한 상품입니다.')}</p></div>
       <div class="pending-actions">
         <a class="icon-button" href="${esc(webUrl(p.url))}" target="_blank" rel="noopener noreferrer" aria-label="${esc(p.name)} 원본 링크">${icon('external')}</a>
         <button type="button" class="secondary" data-edit="${esc(p.id)}">정보 입력</button>
       </div>
-    </article>`).join('')}</div>` : '<p class="empty">확인 대기 상품이 없습니다.</p>'}
+    </article>`).join('')}</div>` : '<p class="empty">확인 대기 상품이 없습니다.</p>';
+}
+
+function pendingCatalog() {
+  const catalogue = arrangeCatalogue(pendingProducts(), pendingCards);
+  return `<section class="catalog" aria-label="확인 대기 상품">
+    ${catalogHead('확인 대기', '품목, 단가, 사진 정보가 빠진 링크를 확인하고 보완하세요.', catalogue.count)}
+    ${catalogue.control}${catalogue.content}
   </section>`;
 }
 
@@ -413,7 +466,8 @@ function quotePanel() {
     </button>
     <div id="quote-body">
     <div class="quote-head"><span class="metric-icon">${icon('total')}</span><div>
-    <h2>${views[scope]} 견적</h2><p>상품 단가 × 수량</p></div></div>
+    <h2>${views[scope]} 견적</h2><p>상품 단가 × 수량</p></div>
+    <button type="button" class="secondary quote-export-button" id="quote-export-open">${icon('download')} 견적 내보내기</button></div>
     <div>${rows.map(quoteGroupMarkup).join('')}</div>
     <div class="quote-total"><span>예상 합계</span><strong id="quote-total" aria-live="polite">${money(totalFor(scope))}</strong></div>
     <p id="quote-caption" class="quote-summary ${details.attention ? 'attention' : ''}">${details.text}</p>
@@ -722,14 +776,18 @@ function pasteProductContent(event) {
   }
 }
 
-function downloadBackup() {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+function downloadFile(blob, filename) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `롯데캐슬그랑파르크-견적-${today()}.json`;
+  anchor.download = filename;
   anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+function downloadBackup() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  downloadFile(blob, `롯데캐슬그랑파르크-견적-${today()}.json`);
 }
 
 async function restoreBackup(event) {
@@ -771,6 +829,10 @@ function bindEvents() {
     render();
   });
   byId('workspace').addEventListener('click', (event) => {
+    if (event.target.closest('#quote-export-open')) {
+      openQuoteExport();
+      return;
+    }
     const quoteToggle = event.target.closest('#mobile-quote-toggle');
     if (quoteToggle) {
       mobileQuoteExpanded = !mobileQuoteExpanded;
@@ -806,6 +868,12 @@ function bindEvents() {
     if (key && event.target.value !== '') updateQuantity(key, quantity(event.target.value));
   });
   byId('workspace').addEventListener('change', (event) => {
+    if (event.target.id === 'catalogue-site') {
+      catalogueSite[state.view] = event.target.value;
+      render();
+      byId('catalogue-site')?.focus({ preventScroll: true });
+      return;
+    }
     const key = event.target.dataset.quantity;
     if (key) event.target.value = quoteQuantity(key);
   });
@@ -881,6 +949,7 @@ async function start() {
   bindPlanner();
   bindRoomScene();
   bindGuide();
+  bindQuoteExport();
   render();
   setupSharedBoard();
 }
