@@ -313,29 +313,68 @@ export function buildFloorOverlay(floor, doors, cutout, plan, quantity) {
   return group;
 }
 
-function table(parent, w, d, kind, palette) {
-  const height = kind === 'studytable' ? .735 : .34;
-  const thickness = kind === 'studytable' ? .045 : .035;
-  const edgeMaterial = kind === 'studytable' ? palette.darkWood : palette.edge;
-  const leg = Math.min(.047, w / 6, d / 6);
-  addBox(parent, edgeMaterial, 0, height - thickness / 2, 0, w, thickness, d);
-  addBox(parent, palette.wood, 0, height + .002, 0, w - .008, .009, d - .008);
-  for (const x of [-1, 1]) for (const z of [-1, 1]) {
-    const insetX = Math.max(leg / 2, w / 2 - .074);
-    const insetZ = Math.max(leg / 2, d / 2 - .065);
-    addBox(parent, kind === 'studytable' ? palette.frame : palette.edge, x * insetX,
-      (height - thickness) / 2, z * insetZ, leg, height - thickness, leg);
-  }
-  addBox(parent, kind === 'studytable' ? palette.frame : edgeMaterial, 0,
-    height - thickness - .027, 0, w * .88, .055, Math.min(d * .7, .074));
+function roundTop(parent, material, width, depth, height, y) {
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(.5, .5, height, 36), material);
+  top.scale.set(width, 1, depth);
+  top.position.y = y;
+  parent.add(top);
+  return top;
 }
 
-function chair(parent, w, d, kind, palette) {
+function partition(parent, w, d, height, model, palette) {
+  const booths = model.shape === 'booth';
+  const glass = solid(booths ? '#e7dfcf' : (model.color || '#a45f3c'));
+  if (booths) {
+    addBox(parent, glass, 0, height + .19, 0, w, .38, .024);
+    for (let i = 1; i < Math.ceil((model.seats || 4) / 2); i++) {
+      const x = w * (i / Math.ceil((model.seats || 4) / 2) - .5);
+      addBox(parent, glass, x, height + .19, 0, .024, .38, d * .93);
+    }
+  } else {
+    addBox(parent, glass, 0, height + .115, d * .47, w, .23, .022);
+    for (const x of [-w / 2 + .01, w / 2 - .01]) addBox(parent, glass, x, height + .11, d * .14, .022, .22, d * .67);
+    const seats = Math.min(model.seats || 1, 8);
+    for (let i = 1; i < seats; i++) {
+      addBox(parent, glass, w * (i / seats - .5), height + .11, d * .12, .02, .22, d * .7);
+    }
+  }
+}
+
+function table(parent, w, d, kind, palette, model) {
+  const study = kind === 'studytable';
+  const height = model.height ? metres(model.height) : study ? .735 : .34;
+  const thickness = Math.min(study ? .045 : .035, height / 4);
+  const frame = model.frame ? solid(model.frame) : study ? palette.frame : palette.edge;
+  const leg = Math.min(.047, w / 6, d / 6);
+  if (model.shape === 'oval') roundTop(parent, palette.wood, w, d, thickness, height - thickness / 2);
+  else addBox(parent, palette.wood, 0, height - thickness / 2, 0, w, thickness, d);
+  for (const x of [-1, 1]) for (const z of [-1, 1]) {
+    const oval = model.shape === 'oval';
+    const insetX = oval ? w * .33 : Math.max(leg / 2, w / 2 - .074);
+    const insetZ = oval ? d * .24 : Math.max(leg / 2, d / 2 - .065);
+    addBox(parent, frame, x * insetX, (height - thickness) / 2, z * insetZ, leg, height - thickness, leg);
+  }
+  if (study) addBox(parent, frame, 0, height - thickness - .026, 0, w * .78, .051, Math.min(d * .7, .074));
+  if (model.power) {
+    const outlet = Math.min(.14, w * .28);
+    addBox(parent, palette.frame, 0, height + .004, 0, outlet, .009, Math.min(d * .25, .065));
+    for (const x of [-.26, .26]) addBox(parent, palette.graphite, x * outlet, height + .01, 0, outlet * .32, .006, d * .045);
+  }
+  if (model.shape === 'booth' || model.shape === 'carrel') partition(parent, w, d, height, model, palette);
+}
+
+function chair(parent, w, d, kind, palette, model) {
   const high = kind === 'studychair';
   const seatY = high ? .46 : .059;
-  const backHeight = high ? .40 : .28;
-  const upholstery = high ? palette.frame : solid('#c7aa96');
-  addEllipsoid(parent, upholstery, 0, seatY, 0, w / 2, high ? .037 : .058, d * .47);
+  const backHeight = model.height ? Math.max(.06, metres(model.height) - seatY) : high ? .40 : .28;
+  const upholstery = model.color ? solid(model.color) : high ? palette.frame : solid('#c7aa96');
+  const molded = model.shape === 'molded';
+  if (molded) {
+    addBox(parent, upholstery, 0, .044, 0, w * .91, .057, d * .93);
+    for (const x of [-1, 1]) addBox(parent, upholstery, x * w * .38, .12, d * .16, .028, .19, d * .48);
+  } else {
+    addEllipsoid(parent, upholstery, 0, seatY, 0, w / 2, high ? .037 : .058, d * .47);
+  }
   const rear = addBox(parent, upholstery, 0, seatY + backHeight / 2, d * .42, w * .85, backHeight, Math.min(.065, d / 4));
   rear.rotation.x = .10;
   if (high) {
@@ -347,11 +386,51 @@ function chair(parent, w, d, kind, palette) {
   }
 }
 
-function shoeCabinet(parent, w, d, palette) {
-  addBox(parent, palette.wall, 0, .465, 0, w, .93, d);
-  for (const y of [.255, .69]) {
-    addBox(parent, palette.blinds, 0, y, -d / 2 - .004, w * .93, .405, .017);
-    addBox(parent, palette.frame, 0, y + .12, -d / 2 - .019, w * .23, .013, .025);
+function shoeCabinet(parent, w, d, palette, model) {
+  const open = model.shape === 'open';
+  const height = model.height ? metres(model.height) : open ? .62 : .93;
+  const body = model.color ? solid(model.color) : open ? palette.wood : palette.wall;
+  if (open) {
+    for (const x of [-1, 1]) addBox(parent, body, x * (w / 2 - .012), height / 2, 0, .024, height, d);
+    for (const fraction of [.035, .42, .81]) addBox(parent, body, 0, height * fraction, 0, w, .024, d);
+    return;
+  }
+  addBox(parent, body, 0, height / 2, 0, w, height, d);
+  for (const fraction of [.275, .74]) {
+    addBox(parent, model.color ? body : palette.blinds, 0, height * fraction, -d / 2 - .004, w * .93, height * .435, .017);
+    addBox(parent, palette.graphite, 0, height * (fraction + .13), -d / 2 - .019, w * .23, .013, .025);
+  }
+}
+
+function stool(parent, w, d, material, palette, model) {
+  const plastic = model.shape === 'plastic' || model.shape === 'child-chair';
+  const backed = ['backed', 'child-chair'].includes(model.shape);
+  const animal = model.shape === 'animal';
+  const height = model.height ? metres(model.height) : backed ? .48 : .31;
+  const seat = backed ? height * .58 : height;
+  const legs = plastic || backed || animal ? 4 : 3;
+  if (animal) {
+    addEllipsoid(parent, material, 0, seat * .72, 0, w * .47, seat * .27, d * .34);
+    const head = addEllipsoid(parent, material, 0, seat * .78, -d * .32, w * .25, seat * .24, d * .19);
+    for (const x of [-1, 1]) addEllipsoid(parent, material, x * w * .17, head.position.y + seat * .17, -d * .32, w * .09, seat * .13, d * .075);
+  } else if (backed) {
+    addBox(parent, material, 0, seat, 0, w * .93, .043, d * .90);
+    addBox(parent, material, 0, (seat + height) / 2, d * .39, w * .75, height - seat, .035);
+  } else {
+    roundTop(parent, material, w, d, seat * .20, seat * .9);
+  }
+  for (let i = 0; i < legs; i++) {
+    const a = Math.PI * 2 * (i / legs + .125);
+    const legHeight = seat * (animal ? .52 : .87);
+    const x = Math.cos(a);
+    const z = Math.sin(a);
+    if (plastic) {
+      const leg = addEllipsoid(parent, material, x * w * .30, legHeight / 2, z * d * .30, w * .11, legHeight * .58, d * .11);
+      leg.rotation.z = -x * .19;
+      leg.rotation.x = z * .19;
+    } else {
+      addBox(parent, palette.edge, x * w * .34, legHeight / 2, z * d * .31, .037, legHeight, .037);
+    }
   }
 }
 
@@ -372,40 +451,34 @@ function contactShadow(item) {
   return mesh;
 }
 
-export function buildFurniture(item, type) {
+export function buildFurniture(item, type, model = {}) {
   const group = new THREE.Group();
   const turn = (item.rotation || 0) / 90;
   const w = metres(turn % 2 ? item.h : item.w);
   const d = metres(turn % 2 ? item.w : item.h);
-  const palette = materials(item.kind === 'studytable' ? '#9c795f' : undefined);
+  const palette = materials(model.color || (item.kind === 'studytable' ? '#9c795f' : undefined));
   const local = new THREE.Group();
   local.rotation.y = -turn * Math.PI / 2;
   group.add(local);
   group.add(contactShadow(item));
-  if (['kidtable', 'studytable'].includes(item.kind)) table(local, w, d, item.kind, palette);
-  if (['floorchair', 'studychair'].includes(item.kind)) chair(local, w, d, item.kind, palette);
-  if (item.kind === 'shoe') shoeCabinet(local, w, d, palette);
+  if (['kidtable', 'studytable'].includes(item.kind)) table(local, w, d, item.kind, palette, model);
+  if (['floorchair', 'studychair'].includes(item.kind)) chair(local, w, d, item.kind, palette, model);
+  if (item.kind === 'shoe') shoeCabinet(local, w, d, palette, model);
   if (item.kind === 'bean') {
-    const cushion = solid(type.color);
-    addEllipsoid(local, cushion, 0, .235, -d * .04, w * .49, .235, d * .44);
-    const back = addEllipsoid(local, cushion, 0, .36, d * .18, w * .40, .30, d * .30);
+    const height = metres(model.height || 66);
+    const cushion = solid(model.color || type.color);
+    addEllipsoid(local, cushion, 0, height * .32, -d * .04, w * .49, height * .32, d * .44);
+    const back = addEllipsoid(local, cushion, 0, height * .55, d * .18, w * .40, height * .45, d * .30);
     back.rotation.x = .27;
   }
-  if (item.kind === 'stool') {
-    addEllipsoid(local, solid(type.color), 0, .267, 0, w / 2, .05, d / 2);
-    for (let i = 0; i < 3; i++) {
-      const a = Math.PI * 2 * i / 3;
-      const leg = addBox(local, palette.edge, Math.cos(a) * w * .31, .124, Math.sin(a) * d * .31, .037, .248, .037);
-      leg.rotation.z = -Math.cos(a) * .12;
-      leg.rotation.x = Math.sin(a) * .12;
-    }
-  }
+  if (item.kind === 'stool') stool(local, w, d, solid(model.color || type.color), palette, model);
   const used = new Set();
   local.traverse((object) => { if (object.material) used.add(object.material); });
   for (const mat of Object.values(palette)) {
     if (!used.has(mat)) { mat.map?.dispose(); mat.dispose(); }
   }
   group.userData.furnitureId = item.id;
+  group.userData.productId = item.productId || '';
   return group;
 }
 

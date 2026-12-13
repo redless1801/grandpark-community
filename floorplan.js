@@ -31,7 +31,7 @@ const furnitureTypes = {
   floorchair: { label: '좌식의자', short: '의자', w: 37, h: 38, color: '#e8cbb1' },
   shoe: { label: '신발장', short: '신발장', w: 49, h: 28, color: '#afc1d5' },
   bean: { label: '빈백', short: '빈백', w: 65, h: 80, color: '#c9b4d3', round: true },
-  stool: { label: '스툴', short: '스툴', w: 35, h: 35, color: '#bad1a8', round: true },
+  stool: { label: '기타 가구', short: '기타', w: 35, h: 35, color: '#bad1a8', round: true },
   studytable: { label: '스터디 테이블', short: '테이블', w: 140, h: 80, color: '#d6ae80' },
   studychair: { label: '기존 의자', short: '의자', w: 43, h: 43, color: '#bacbdc' },
 };
@@ -87,7 +87,8 @@ function normalizeFurniture(room, items) {
     if (x === null || y === null) continue;
     seen.add(item.id);
     const rotation = [0, 90, 180, 270].includes(item.rotation) ? item.rotation : 0;
-    furniture.push({ id: item.id, kind: item.kind, x, y, w, h, rotation });
+    furniture.push({ id: item.id, kind: item.kind, x, y, w, h, rotation,
+      ...(typeof item.productId === 'string' ? { productId: item.productId.slice(0, 100) } : {}) });
   }
   return furniture;
 }
@@ -301,29 +302,46 @@ function preferredLibraryPosition(kind, index, width, depth) {
   return centers[kind]?.[index] ?? [width / 2, depth / 2];
 }
 
-function preferredStudyPosition(kind, index, tables) {
-  if (kind === 'studytable') return [[158, 190], [380, 190], [158, 330], [380, 330]][index] ?? [280, 230];
-  const table = tables[Math.floor(index / 4)];
-  if (!table) return [280, 275];
-  return [
-    table.x + table.w * (index % 2 ? .73 : .27),
-    index % 4 < 2 ? table.y - 28 : table.y + table.h + 28,
-  ];
+function studyChairTargets(tables, specifications) {
+  return tables.flatMap((table) => {
+    const specification = specifications.get(table.productId);
+    const seats = Math.min(specification?.seats || 4, 8);
+    const frontOnly = specification?.shape === 'carrel' || seats <= 2;
+    const front = frontOnly ? seats : Math.ceil(seats / 2);
+    return Array.from({ length: seats }, (_, index) => {
+      const south = index < front;
+      const at = south ? index : index - front;
+      const across = south ? front : seats - front;
+      return {
+        center: [table.x + table.w * (at + .5) / across, south ? table.y - 28 : table.y + table.h + 28],
+        rotation: south ? 180 : 0,
+      };
+    });
+  });
 }
 
 function generateFurniture(room, requested, mat) {
   const { width, depth } = floorPlans[room];
   const items = [];
   let unplaced = 0;
-  for (const { kind, count, w, h } of requested) {
+  const indices = {};
+  const specifications = new Map(requested.map((row) => [row.productId, row]));
+  let chairTargets;
+  for (const { kind, productId, count, w, h } of requested) {
     const take = Math.max(0, Math.min(60 - items.length, count));
     unplaced += count - take;
-    for (let index = 0; index < take; index += 1) {
-      const facesSouth = (kind === 'studychair' && index % 4 < 2) || (kind === 'floorchair' && index % 2 === 0);
-      const draft = { id: `${kind}-${index + 1}`, kind, w, h, rotation: facesSouth ? 180 : 0 };
-      const preferred = room === 'library'
-        ? preferredLibraryPosition(kind, index, width, depth)
-        : preferredStudyPosition(kind, index, items.filter((p) => p.kind === 'studytable'));
+    for (let n = 0; n < take; n += 1) {
+      const index = indices[kind] ?? 0;
+      indices[kind] = index + 1;
+      if (kind === 'studychair' && !chairTargets) {
+        chairTargets = studyChairTargets(items.filter((item) => item.kind === 'studytable'), specifications);
+      }
+      const target = chairTargets?.[index];
+      const rotation = kind === 'studychair' ? target?.rotation ?? 0 : kind === 'floorchair' && index % 2 === 0 ? 180 : 0;
+      const draft = { id: `${kind}-${index + 1}`, kind, productId, w, h, rotation };
+      const preferred = room === 'library' ? preferredLibraryPosition(kind, index, width, depth)
+        : kind === 'studychair' ? target?.center || [280, 275]
+          : [[158, 190], [380, 190], [158, 330], [380, 330]][index] || [280, 230];
       const position = room === 'library' && kind === 'shoe'
         ? libraryShoePosition(draft, items, mat) : bestPosition(room, draft, items, mat, preferred, true);
       if (position) items.push(position);

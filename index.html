@@ -6,15 +6,15 @@
   <meta name="theme-color" content="#eff1eb">
   <meta name="description" content="롯데캐슬그랑파르크 작은도서관과 스터디룸 가구 구매 견적">
   <title>공간 구성 견적 · 롯데캐슬그랑파르크</title>
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/planner.css">
-  <link rel="stylesheet" href="/room3d.css">
-  <link rel="stylesheet" href="/guide.css">
-  <script src="/floorplan.js" defer></script>
-  <script src="/planner.js" defer></script>
-  <script src="/room3d.js" defer></script>
-  <script src="/guide.js" defer></script>
-  <script src="/app.js" defer></script>
+  <link rel="stylesheet" href="/style.css?v=4">
+  <link rel="stylesheet" href="/planner.css?v=4">
+  <link rel="stylesheet" href="/room3d.css?v=4">
+  <link rel="stylesheet" href="/guide.css?v=4">
+  <script src="/floorplan.js?v=4" defer></script>
+  <script src="/planner.js?v=4" defer></script>
+  <script src="/room3d.js?v=4" defer></script>
+  <script src="/guide.js?v=4" defer></script>
+  <script src="/app.js?v=4" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -108,6 +108,16 @@
         <img id="product-image-preview" alt="상품 사진 미리보기" referrerpolicy="no-referrer" hidden>
         <p id="image-status" class="subtle" role="status" hidden></p>
       </div>
+      <details id="model-fields" class="model-fields">
+        <summary>3D 모델 치수·색상 설정</summary>
+        <div class="form-columns">
+          <div><label for="model-width">가로 (cm)</label><input id="model-width" type="number" min="15" max="300" placeholder="자동"></div>
+          <div><label for="model-depth">세로 (cm)</label><input id="model-depth" type="number" min="15" max="300" placeholder="자동"></div>
+          <div><label for="model-height">높이 (cm)</label><input id="model-height" type="number" min="10" max="300" placeholder="자동"></div>
+          <div><label for="model-color">색상 코드</label><input id="model-color" pattern="#[0-9a-fA-F]{6}" maxlength="7" placeholder="#e796b4"></div>
+        </div>
+        <p class="subtle">비워 두면 상품 정보와 사진을 바탕으로 표시합니다. 가로·세로는 새로 배치할 때 적용합니다.</p>
+      </details>
       <label for="product-note">옵션·배송 메모</label>
       <textarea id="product-note" rows="2" maxlength="300" placeholder="예: 멀티탭 옵션가와 설치비 별도"></textarea>
       <div class="dialog-actions">

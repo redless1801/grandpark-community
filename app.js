@@ -35,6 +35,9 @@ const studyItems = {
   power: { label: '멀티탭 내장형', count: 2, product: 'desker-four' },
   partition: { label: '스터디카페형', count: 2, product: 'gaggum-rombus' },
 };
+const studyModes = { ...studyItems, mixed: { label: '두 형태 함께' } };
+const matPlanLine = 'mat-installation-plan';
+const modelDimensions = { width: 15, depth: 15, height: 10 };
 const views = { library: '작은도서관', study: '스터디룸', pending: '확인 대기' };
 const categories = { ...libraryItems, ...studyItems, pending: { label: '품목 미지정' } };
 const storageKey = 'grandparc-procurement-v1';
@@ -100,32 +103,49 @@ function quantity(value, fallback = 0) {
   return Number.isFinite(count) ? Math.max(0, Math.min(9999, Math.trunc(count))) : fallback;
 }
 
-function currentProduct(category) {
-  return state.products.find((product) => product.id === state.selected[category] && product.category === category);
+function studyCategories(mode = state.studyMode) {
+  return mode === 'mixed' ? Object.keys(studyItems) : [mode];
 }
 
-function hasMatEstimate(category) {
-  return category === 'mat' && state.planner.mat.active;
+function quoteItems(category, data = state) {
+  return data.quoteLines.flatMap((line) => {
+    const product = data.products.find((entry) => entry.id === line.productId);
+    return product?.category === category ? [{ ...line, product }] : [];
+  });
 }
 
-function quoteQuantity(category) {
-  return hasMatEstimate(category) ? purchaseQuantity(state.planner.mat) : state.quantities[category];
+function quoteGroup(category) {
+  const lines = quoteItems(category);
+  const mat = state.planner.mat;
+  if (category === 'mat' && mat.active) {
+    const vendor = state.products.find((entry) => entry.id === mat.vendor);
+    lines.push({
+      productId: matPlanLine, count: purchaseQuantity(mat), installation: mat.installation,
+      product: { name: `${vendor ? vendor.name : '시공 매트'} · ${mat.width} × ${mat.depth} cm`, price: mat.price },
+    });
+  }
+  return lines;
 }
 
-function quoteProduct(category) {
-  if (!hasMatEstimate(category)) return currentProduct(category);
-  const { width, depth, price } = state.planner.mat;
-  return { name: `시공 매트 ${width} × ${depth} cm`, price };
+function linePrice(line) {
+  return (line.product.price ?? 0) * line.count + (line.installation ?? 0);
 }
 
-function extendedPrice(category) {
-  const installation = hasMatEstimate(category) ? state.planner.mat.installation : 0;
-  return (quoteProduct(category)?.price ?? 0) * quoteQuantity(category) + installation;
+function summarizeQuote(keys) {
+  const lines = keys.flatMap(quoteGroup);
+  return {
+    total: lines.reduce((sum, line) => sum + linePrice(line), 0),
+    missing: lines.filter((line) => line.count > 0 && line.product.price == null).length,
+    seats: lines.reduce((sum, line) => sum + line.count * (line.product.seats || 0), 0),
+  };
+}
+
+function quoteCategories(view) {
+  return view === 'library' ? Object.keys(libraryItems) : studyCategories();
 }
 
 function totalFor(view) {
-  return view === 'library' ? Object.keys(libraryItems).reduce((sum, key) => sum + extendedPrice(key), 0)
-    : extendedPrice(state.studyMode);
+  return summarizeQuote(quoteCategories(view)).total;
 }
 
 function pendingProducts() {
@@ -171,6 +191,16 @@ function applyCatalogUpdates(products, revision) {
   }
 }
 
+function normalizeProductModel(model) {
+  const result = {};
+  for (const [key, min] of Object.entries(modelDimensions)) {
+    const value = validInt(model?.[key], min, 300, null);
+    if (value !== null) result[key] = value;
+  }
+  if (/^#[0-9a-f]{6}$/i.test(model?.color)) result.color = model.color;
+  return result;
+}
+
 function normalizeState(data) {
   if (!data || data.version !== 1 || !Array.isArray(data.products) || data.products.length > 1000) {
     throw new Error('올바른 견적 백업 파일을 선택해 주세요.');
@@ -187,7 +217,8 @@ function normalizeState(data) {
       store: String(p.store || '').slice(0, 65), url: webUrl(p.url),
       price: Number.isInteger(p.price) && p.price >= 0 && p.price <= 1_000_000_000 ? p.price : null,
       category: validCategory(p.category) ? p.category : 'pending', image: imageUrl(p.image || ''),
-      seats: Math.max(1, Math.min(99, quantity(p.seats, 4))), note: String(p.note || '').slice(0, 300),
+      seats: Object.hasOwn(studyItems, p.category) ? Math.max(1, Math.min(99, quantity(p.seats, 4))) : 0,
+      model: normalizeProductModel(p.model), note: String(p.note || '').slice(0, 300),
       date: /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : '',
       source: ['shared', 'research'].includes(p.source) ? p.source : 'added',
       ...(p.id === matVendorId ? {
@@ -198,26 +229,37 @@ function normalizeState(data) {
     };
   });
   applyCatalogUpdates(result.products, data.catalogRevision);
-  for (const key of Object.keys(initial.quantities)) {
-    result.quantities[key] = quantity(data.quantities?.[key] ?? initial.quantities[key], initial.quantities[key]);
-    const product = result.products.find((p) => p.id === data.selected?.[key] && p.category === key);
-    result.selected[key] = product?.id || '';
-  }
-  if (Object.hasOwn(studyItems, data.studyMode)) result.studyMode = data.studyMode;
+  if (Object.hasOwn(studyModes, data.studyMode)) result.studyMode = data.studyMode;
   if (Object.hasOwn(views, data.view)) result.view = data.view;
   result.panel = ['layout', 'scene'].includes(data.panel) ? data.panel : 'quote';
   result.planner = normalizePlanner(data.planner);
+  const oldLines = Array.isArray(data.quoteLines) ? data.quoteLines : Object.entries({ ...libraryItems, ...studyItems })
+    .filter(([key]) => key !== 'mat' || !result.planner.mat.active)
+    .map(([key, item]) => ({
+      productId: result.products.find((p) => p.id === data.selected?.[key] && p.category === key)?.id,
+      count: data.quantities?.[key] ?? item.count,
+    }));
+  const quoted = new Set();
+  result.quoteLines = [];
+  for (const line of oldLines) {
+    const id = line?.productId;
+    if (!id || quoted.has(id) || id === matVendorId ||
+        !result.products.some((p) => p.id === id && p.category !== 'pending')) continue;
+    quoted.add(id);
+    result.quoteLines.push({ productId: id, count: quantity(line.count) });
+  }
+  migrateFurnitureProducts(result);
   return result;
 }
 
 function metrics() {
   const library = totalFor('library');
   const study = totalFor('study');
-  const includedItems = Object.keys(libraryItems).filter((key) => quoteQuantity(key) && quoteProduct(key)?.price != null).length;
+  const includedItems = Object.keys(libraryItems).filter((key) => quoteGroup(key).some((line) => line.count && line.product.price != null)).length;
   const rows = [
     ['book', '작은도서관 견적', library, `${includedItems}개 품목 가격 반영`],
-    ['desk', '스터디룸 견적', study, studyItems[state.studyMode].label],
-    ['total', '전체 예상 비용', library + study, hasMatEstimate('mat') ? '입력한 매트 시공비 포함 · 배송비 별도' : '상품가 기준 · 배송·설치비 별도'],
+    ['desk', '스터디룸 견적', study, studyModes[state.studyMode].label],
+    ['total', '전체 예상 비용', library + study, state.planner.mat.active ? '입력한 매트 시공비 포함 · 배송비 별도' : '상품가 기준 · 배송·설치비 별도'],
   ];
   byId('metrics').innerHTML = rows.map(([kind, label, value, caption]) =>
     `<article class="metric ${kind === 'total' ? 'metric-total' : ''}">
@@ -231,8 +273,9 @@ function metrics() {
 function productCard(product) {
   const id = esc(product.id);
   const category = categories[product.category].label;
-  const chosen = hasMatEstimate(product.category)
-    ? state.planner.mat.vendor === product.id : state.selected[product.category] === product.id;
+  const chosen = product.id === matVendorId
+    ? state.planner.mat.active && state.planner.mat.vendor === product.id
+    : state.quoteLines.some((line) => line.productId === product.id);
   const photo = imageUrl(product.image);
   const origin = webUrl(product.url);
   return `<article class="product ${chosen ? 'is-selected' : ''}" data-product-id="${id}">
@@ -248,7 +291,7 @@ function productCard(product) {
       <strong class="product-price" title="${product.date ? `가격 확인 ${product.date}` : '단가 미확인'}">${product.price === null ? '가격 미확인' : money(product.price)}${product.price !== null && Object.hasOwn(studyItems, product.category) ? '<small> / 개</small>' : ''}</strong>
       <div class="product-actions">
         <button type="button" class="icon-button" data-edit="${id}" aria-label="${esc(product.name)} 정보 수정" title="상품 정보 수정">${icon('edit')}</button>
-        <button type="button" class="select-item" data-choose="${id}" aria-pressed="${chosen}" aria-label="${esc(product.name)} 견적에 ${chosen ? '선택됨' : '선택'}">${icon(chosen ? 'check' : 'plus')}${chosen ? '선택됨' : '견적 선택'}</button>
+        <button type="button" class="select-item" data-choose="${id}" aria-pressed="${chosen}" aria-label="${esc(product.name)} 견적에 ${chosen ? '선택됨 · 다시 누르면 제외' : '선택'}">${icon(chosen ? 'check' : 'plus')}${chosen ? '선택됨' : '견적 선택'}</button>
       </div>
     </div>
     ${Object.hasOwn(studyItems, product.category) ? scenarioPrice(product) : ''}
@@ -270,7 +313,7 @@ function libraryCatalog() {
   const results = state.products.filter((p) => Object.hasOwn(libraryItems, p.category) && (filter === 'all' || p.category === filter));
   const options = [['all', { label: '전체' }], ...Object.entries(libraryItems)];
   return `<section class="catalog" aria-label="작은도서관 상품 후보">
-    ${catalogHead('작은도서관', '품목별 후보를 비교하고 견적에 넣을 상품을 선택하세요.', results.length)}
+    ${catalogHead('작은도서관', '한 품목에서 여러 상품을 선택하고 각각 수량을 조정할 수 있습니다.', results.length)}
     <div class="filters" aria-label="품목 필터">${options.map(([key, item]) =>
     `<button type="button" class="pill" data-filter="${key}" aria-pressed="${filter === key}">${item.label}</button>`).join('')}</div>
     ${renderCards(results)}
@@ -282,19 +325,20 @@ function renderCards(results) {
     : '<p class="empty">이 품목에 등록된 상품이 없습니다. 상품 링크를 추가해 주세요.</p>';
 }
 
+function scenarioCaption(mode) {
+  const { seats, total, missing } = summarizeQuote(studyCategories(mode));
+  return `${seats}석 · ${money(total)}${missing ? ' + 미확인' : ''}`;
+}
+
 function studyCatalog() {
-  const results = state.products.filter((p) => p.category === state.studyMode);
+  const results = state.products.filter((p) => studyCategories().includes(p.category));
   return `<section class="catalog" aria-label="스터디룸 상품 후보">
-    ${catalogHead('스터디룸', '기존 의자 활용 · 8석 기준으로 테이블만 비교합니다.', results.length)}
+    ${catalogHead('스터디룸', '기존 의자 활용 · 8석 기준으로 테이블을 조합하세요.', results.length)}
     <div class="comparison" aria-label="스터디룸 형태">
-      ${Object.entries(studyItems).map(([key, item]) => {
-    const product = currentProduct(key);
-    const seats = state.quantities[key] * (product?.seats || 0);
-    return `<button type="button" class="scenario" data-mode="${key}" aria-pressed="${state.studyMode === key}">
-      <strong>${item.label}</strong>
-      <small id="scenario-${key}">${seats}석 · ${product?.price != null ? money(extendedPrice(key)) : '가격 미확인'}</small>
-      </button>`;
-  }).join('')}
+      ${Object.entries(studyModes).map(([key, item]) =>
+        `<button type="button" class="scenario" data-mode="${key}" aria-pressed="${state.studyMode === key}">
+          <strong>${item.label}</strong><small id="scenario-${key}">${scenarioCaption(key)}</small>
+        </button>`).join('')}
     </div>${renderCards(results)}
   </section>`;
 }
@@ -313,27 +357,34 @@ function pendingCatalog() {
   </section>`;
 }
 
-function quoteRow(key) {
-  const isStudy = Object.hasOwn(studyItems, key);
-  const label = isStudy ? `${currentProduct(key)?.seats || 4}인용 테이블` : libraryItems[key].label;
-  const product = quoteProduct(key);
-  const installation = hasMatEstimate(key) ? ` · 시공비 ${money(state.planner.mat.installation)}` : '';
-  const detail = product ? `${product.name} · ${product.price === null ? '단가 미확인' : money(product.price)}${installation}` : '선택한 상품 없음';
-  return `<div class="quote-row">
-    <div><h3>${label}</h3><p title="${esc(detail)}">${esc(detail)}</p></div>
-    <div class="stepper" role="group" aria-label="${label} 수량">
-      <button type="button" data-step="${key}" data-delta="-1" aria-label="${label} 수량 줄이기">${icon('minus')}</button>
-      <input aria-label="${label} 수량" type="number" min="0" max="9999" step="1" inputmode="numeric" value="${quoteQuantity(key)}" data-quantity="${key}">
-      <button type="button" data-step="${key}" data-delta="1" aria-label="${label} 수량 늘리기">${icon('plus')}</button>
+function quoteRow(line) {
+  const { productId, product, count, installation } = line;
+  const key = esc(productId);
+  const name = esc(product.name);
+  const detail = [product.price == null ? '단가 미확인' : money(product.price),
+    product.seats ? `${product.seats}인용` : '',
+    installation === undefined ? '' : `시공비 ${money(installation)}`].filter(Boolean).join(' · ');
+  return `<div class="quote-row" data-line="${key}">
+    <div><h4>${name}</h4><p>${detail}</p></div>
+    <div class="stepper" role="group" aria-label="${name} 수량">
+      <button type="button" data-step="${key}" data-delta="-1" aria-label="${name} 수량 줄이기">${icon('minus')}</button>
+      <input aria-label="${name} 수량" type="number" min="0" max="9999" step="1" inputmode="numeric" value="${count}" data-quantity="${key}">
+      <button type="button" data-step="${key}" data-delta="1" aria-label="${name} 수량 늘리기">${icon('plus')}</button>
     </div>
-    <strong class="line-total" id="line-${key}">${quoteLinePrice(key)}</strong>
+    <strong class="line-total" id="line-${key}">${quoteLinePrice(line)}</strong>
   </div>`;
 }
 
-function quoteLinePrice(key) {
-  if (quoteProduct(key)?.price != null) return money(extendedPrice(key));
-  if (hasMatEstimate(key) && state.planner.mat.installation) return `${money(state.planner.mat.installation)}+`;
-  return '미산정';
+function quoteGroupMarkup(key) {
+  const lines = quoteGroup(key);
+  return `<section class="quote-group"><h3>${categories[key].label}</h3>
+    ${lines.length ? lines.map(quoteRow).join('') : '<p class="quote-empty">선택한 상품 없음</p>'}
+  </section>`;
+}
+
+function quoteLinePrice(line) {
+  if (!line.count || line.product.price != null) return money(linePrice(line));
+  return line.installation ? `${money(line.installation)}+` : '미산정';
 }
 
 function scopeForQuote() {
@@ -342,23 +393,17 @@ function scopeForQuote() {
 
 function quoteDetails() {
   const scope = scopeForQuote();
-  const key = state.studyMode;
-  const product = currentProduct(key);
-  const missing = scope === 'library'
-    ? Object.keys(libraryItems).filter((k) => quoteQuantity(k) > 0 && quoteProduct(k)?.price == null).length
-    : Number(state.quantities[key] > 0 && product?.price == null);
-  const seats = state.quantities[key] * (product?.seats || 0);
-  return {
-    text: scope === 'library' ? [missing ? `가격 미확인 자재비 ${missing}개 품목 제외` : '',
-      hasMatEstimate('mat') ? '입력한 매트 시공비 포함 · 배송비 별도' : '매트·신발장 수량은 임시값 · 배송·설치비 별도'].filter(Boolean).join(' · ')
-      : `현재 ${seats}석 / 목표 8석 · ${missing ? '가격 미확인 · ' : ''}옵션·설치비 별도`,
-    attention: Boolean(missing || (scope === 'study' && seats !== 8)),
-  };
+  const { missing, seats } = summarizeQuote(quoteCategories(scope));
+  const excluded = missing ? `단가 미확인 ${missing}개 상품 자재비 제외` : '';
+  const details = scope === 'library'
+    ? [excluded, state.planner.mat.active ? '입력한 매트 시공비 포함 · 배송비 별도' : '배송·설치비 별도']
+    : [`현재 ${seats}석 / 목표 8석`, excluded, '옵션·설치비 별도'];
+  return { text: details.filter(Boolean).join(' · '), attention: Boolean(missing || (scope === 'study' && seats !== 8)) };
 }
 
 function quotePanel() {
   const scope = scopeForQuote();
-  const rows = scope === 'library' ? Object.keys(libraryItems) : [state.studyMode];
+  const rows = quoteCategories(scope);
   const details = quoteDetails();
   return `<aside class="quote ${mobileQuoteExpanded ? 'quote-expanded' : ''}" aria-label="${views[scope]} 견적 계산">
     <button type="button" class="mobile-quote-toggle" id="mobile-quote-toggle" aria-expanded="${mobileQuoteExpanded}" aria-controls="quote-body">
@@ -368,7 +413,7 @@ function quotePanel() {
     <div id="quote-body">
     <div class="quote-head"><span class="metric-icon">${icon('total')}</span><div>
     <h2>${views[scope]} 견적</h2><p>상품 단가 × 수량</p></div></div>
-    <div>${rows.map(quoteRow).join('')}</div>
+    <div>${rows.map(quoteGroupMarkup).join('')}</div>
     <div class="quote-total"><span>예상 합계</span><strong id="quote-total" aria-live="polite">${money(totalFor(scope))}</strong></div>
     <p id="quote-caption" class="quote-summary ${details.attention ? 'attention' : ''}">${details.text}</p>
     </div>
@@ -402,43 +447,53 @@ function render() {
   byId('workspace').innerHTML = catalog + quotePanel();
 }
 
-function updateQuantity(key, value) {
-  if (hasMatEstimate(key)) state.planner.mat.purchase = value;
-  else state.quantities[key] = value;
+function quoteQuantity(id) {
+  return id === matPlanLine ? purchaseQuantity(state.planner.mat) :
+    state.quoteLines.find((line) => line.productId === id)?.count ?? 0;
+}
+
+function updateQuantity(id, value) {
+  const product = state.products.find((entry) => entry.id === id);
+  if (id === matPlanLine) state.planner.mat.purchase = value;
+  else if (product) state.quoteLines.find((line) => line.productId === id).count = value;
+  else return;
   save();
-  const product = currentProduct(key);
-  byId(`line-${key}`).textContent = quoteLinePrice(key);
+  const line = quoteGroup(product?.category || 'mat').find((entry) => entry.productId === id);
+  byId(`line-${id}`).textContent = quoteLinePrice(line);
   byId('quote-total').textContent = money(totalFor(scopeForQuote()));
   byId('mobile-quote-total').textContent = money(totalFor(scopeForQuote()));
   const details = quoteDetails();
   byId('quote-caption').textContent = details.text;
   byId('quote-caption').classList.toggle('attention', details.attention);
-  const caption = byId(`scenario-${key}`);
-  if (caption) caption.textContent = `${value * (product?.seats || 0)}석 · ${product?.price != null ? money(extendedPrice(key)) : '가격 미확인'}`;
+  for (const key of Object.keys(studyModes)) {
+    const caption = byId(`scenario-${key}`);
+    if (caption) caption.textContent = scenarioCaption(key);
+  }
   metrics();
 }
 
 function choose(id) {
   const product = state.products.find((p) => p.id === id);
-  if (!product) return;
-  if (product.id === matVendorId) {
-    if (hasMatEstimate('mat') && state.planner.mat.vendor === product.id) return;
-    useMatVendor(product);
-    state.planner.mat.active = true;
-  } else if (product.category === 'mat') {
-    state.planner.mat.active = false;
-  } else if (state.selected[product.category] === product.id) return;
-  const previous = currentProduct(product.category);
-  if (product.id !== matVendorId) state.selected[product.category] = product.id;
-  if (Object.hasOwn(studyItems, product.category) && previous?.seats !== product.seats) {
-    state.quantities[product.category] = Math.ceil(8 / product.seats);
+  if (!product || product.category === 'pending') return;
+  const selected = state.quoteLines.find((line) => line.productId === id);
+  let added = !selected;
+  if (id === matVendorId) {
+    const mat = state.planner.mat;
+    added = !mat.active || mat.vendor !== id;
+    if (added && mat.vendor !== id) useMatVendor(product);
+    mat.active = added;
+  } else if (selected) {
+    state.quoteLines = state.quoteLines.filter((line) => line !== selected);
+  } else {
+    const category = product.category;
+    const count = quoteGroup(category).length ? 1 :
+      Object.hasOwn(studyItems, category) ? Math.ceil(8 / product.seats) : libraryItems[category].count;
+    state.quoteLines.push({ productId: id, count });
   }
   save();
   render();
-  byId('workspace').querySelectorAll('[data-choose]').forEach((button) => {
-    if (button.dataset.choose === id) button.focus({ preventScroll: true });
-  });
-  notify('견적 상품을 변경했습니다.');
+  byId('workspace').querySelector(`[data-choose="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  notify(added ? '상품을 견적에 추가했습니다.' : '상품을 견적에서 제외했습니다.');
 }
 
 function setFetchStatus(message, error = false) {
@@ -452,10 +507,13 @@ function seatsVisibility() {
   const needed = Object.hasOwn(studyItems, byId('product-category').value);
   byId('seats-field').hidden = !needed;
   byId('product-seats').required = needed;
+  const modelFields = byId('model-fields');
+  modelFields.hidden = ['mat', 'pending'].includes(byId('product-category').value);
+  modelFields.querySelectorAll('input').forEach((input) => { input.disabled = modelFields.hidden; });
 }
 
 function openEditor(product) {
-  const category = product?.category || (state.view === 'study' ? state.studyMode : state.view === 'library' && filter !== 'all' ? filter : 'pending');
+  const category = product?.category || (state.view === 'study' ? studyCategories()[0] : state.view === 'library' && filter !== 'all' ? filter : 'pending');
   editor = { id: product?.id, image: imageUrl(product?.image || ''), request: null, fetching: false, uploading: false, imageVersion: 0 };
   byId('product-form').reset();
   byId('dialog-title').textContent = product ? '상품 정보 수정' : '상품 링크 추가';
@@ -466,6 +524,9 @@ function openEditor(product) {
   byId('product-category').value = category;
   byId('product-seats').value = product?.seats || 4;
   byId('product-note').value = product?.note || '';
+  byId('model-fields').open = false;
+  for (const key of Object.keys(modelDimensions)) byId(`model-${key}`).value = product?.model?.[key] ?? '';
+  byId('model-color').value = product?.model?.color || '';
   byId('product-image').value = webUrl(editor.image);
   showProductImage(editor.image);
   byId('remove-product').hidden = !product;
@@ -560,7 +621,10 @@ function addProduct(event) {
   const price = priceValue === '' ? null : Number(priceValue);
   const seats = Object.hasOwn(studyItems, category) ? Number(byId('product-seats').value) : 0;
   const name = byId('product-name').value.trim() || `${new URL(url).hostname} 상품 링크`;
+  const model = Object.fromEntries(Object.keys(modelDimensions).map((key) => [key, Number(byId(`model-${key}`).value)]));
+  model.color = byId('model-color').value;
   const product = {
+    model: normalizeProductModel(model),
     id: previous?.id || crypto.randomUUID(), url, category, seats, name,
     store: byId('product-store').value.trim() || new URL(url).hostname,
     image: imageUrl(byId('product-image').value.trim() || editor.image),
@@ -572,21 +636,19 @@ function addProduct(event) {
     } : {}),
   };
   const before = {
-    products: [...state.products], selected: { ...state.selected },
+    products: [...state.products], quoteLines: [...state.quoteLines],
     view: state.view, panel: state.panel, studyMode: state.studyMode,
   };
   if (previous) {
     const index = state.products.indexOf(previous);
     state.products[index] = product;
-    if (previous.category !== category && state.selected[previous.category] === product.id) {
-      state.selected[previous.category] = '';
-    }
+    if (category === 'pending') state.quoteLines = state.quoteLines.filter((line) => line.productId !== product.id);
   } else {
     state.products.unshift(product);
   }
   state.view = category === 'pending' ? 'pending' : Object.hasOwn(studyItems, category) ? 'study' : 'library';
   state.panel = 'quote';
-  if (state.view === 'study') state.studyMode = category;
+  if (state.view === 'study' && state.studyMode !== 'mixed') state.studyMode = category;
   if (!save()) {
     Object.assign(state, before);
     setFetchStatus('브라우저 저장 공간이 부족해 상품을 저장하지 못했습니다.', true);
@@ -734,7 +796,7 @@ function bindEvents() {
     }
     if (step) {
       const value = quantity(quoteQuantity(step) + Number(delta));
-      byId('workspace').querySelector(`[data-quantity="${step}"]`).value = value;
+      byId('workspace').querySelector(`[data-quantity="${CSS.escape(step)}"]`).value = value;
       updateQuantity(step, value);
     }
   });
@@ -763,7 +825,7 @@ function bindEvents() {
     const product = state.products.find((p) => p.id === editor.id);
     if (!product || !confirm(`${product.name}을(를) 목록에서 삭제할까요?`)) return;
     state.products = state.products.filter((p) => p !== product);
-    if (state.selected[product.category] === product.id) state.selected[product.category] = '';
+    state.quoteLines = state.quoteLines.filter((line) => line.productId !== product.id);
     save();
     productDialog.close();
     render();
@@ -789,15 +851,14 @@ async function start() {
   const entries = Object.entries({ ...libraryItems, ...studyItems });
   initial = { version: 1, catalogRevision: 3, view: 'library', panel: 'quote', studyMode: 'power',
     planner: createPlanner(), products: await response.json(),
-    quantities: Object.fromEntries(entries.map(([key, item]) => [key, item.count])),
-    selected: Object.fromEntries(entries.map(([key, item]) => [key, item.product])) };
+    quoteLines: entries.map(([, item]) => ({ productId: item.product, count: item.count })) };
   state = structuredClone(initial);
   try {
     const saved = localStorage.getItem(storageKey);
     if (saved) {
       const previous = JSON.parse(saved);
       state = normalizeState(previous);
-      if ((previous.catalogRevision ?? 0) < initial.catalogRevision) save();
+      if (!Array.isArray(previous.quoteLines) || (previous.catalogRevision ?? 0) < initial.catalogRevision) save();
     }
   } catch {
     notify('브라우저 저장본을 읽을 수 없어 초기 조사 목록을 표시합니다.');

@@ -68,7 +68,7 @@
   .mobile-plan-zoom { display: inline-flex; min-height: 44px; padding-inline: 7px; font-size: 11px; }
   .mobile-furniture-move { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
   .mobile-furniture-move button { width: 44px; min-height: 44px; padding: 0; font-size: 15px; }
-  .drawing-top .primary, .scene-camera-tools button, .furniture-tools button { min-height: 44px; }
+  .drawing-top .primary, .scene-camera-tools button, .furniture-tools button, .furniture-actions .secondary { min-height: 44px; }
   .furniture-tools select, .scene-view-label select, .plan-field input, .plan-field select { min-height: 44px; font-size: 16px; }
   #product-form input:not([type=file]), #product-form select, #product-form textarea { font-size: 16px; }
 }

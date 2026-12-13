@@ -62,7 +62,7 @@ async function beginRoomScene(room) {
   const holder = byId('scene-surface');
   if (!holder) return;
   const visit = sceneVisit;
-  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js')]);
+  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=4')]);
   try {
     const [three, models] = await loaded;
     if (visit !== sceneVisit || !holder.isConnected) return;
@@ -83,6 +83,46 @@ function refreshRoomScene() {
   currentRoomScene?.refresh();
 }
 
+const photoColors = new Map();
+
+function readPhotoColor(src) {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.referrerPolicy = 'no-referrer';
+    image.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 40;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(image, 0, 0, 40, 40);
+        const { data } = ctx.getImageData(0, 0, 40, 40);
+        const bins = new Map();
+        for (let y = 6; y < 34; y++) for (let x = 6; x < 34; x++) {
+          const i = (y * 40 + x) * 4;
+          const [r, g, b, alpha] = data.subarray(i, i + 4);
+          const bright = Math.max(r, g, b);
+          const dark = Math.min(r, g, b);
+          if (alpha < 180 || (dark > 219 && bright - dark < 27)) continue;
+          const key = [r, g, b].map((value) => Math.floor(value / 24)).join(',');
+          const bin = bins.get(key) || { weight: 0, channels: [0, 0, 0] };
+          const weight = (1 + (bright - dark) / 90) * (1 - (Math.abs(x - 20) + Math.abs(y - 20)) / 65);
+          bin.weight += weight;
+          [r, g, b].forEach((value, k) => { bin.channels[k] += value * weight; });
+          bins.set(key, bin);
+        }
+        const best = [...bins.values()].sort((a, b) => b.weight - a.weight)[0];
+        resolve(best && best.weight >= 12 ? '#' + best.channels.map((value) =>
+          Math.round(value / best.weight).toString(16).padStart(2, '0')).join('') : '');
+      } catch {
+        resolve('');
+      }
+    };
+    image.onerror = () => resolve('');
+    image.src = src;
+  });
+}
+
 function syncSceneFurniture(room) {
   const picker = byId('scene-furniture');
   if (!picker) return;
@@ -90,8 +130,10 @@ function syncSceneFurniture(room) {
   const counts = {};
   const selected = selectedFurniture[room];
   picker.innerHTML = '<option value="">가구 선택</option>' + items.map((item) => {
-    counts[item.kind] = (counts[item.kind] ?? 0) + 1;
-    return `<option value="${esc(item.id)}" ${selected === item.id ? 'selected' : ''}>${furnitureTypes[item.kind].label} ${counts[item.kind]}</option>`;
+    const key = item.productId || item.kind;
+    counts[key] = (counts[key] ?? 0) + 1;
+    const label = furnitureProduct(item)?.name || furnitureTypes[item.kind].label;
+    return `<option value="${esc(item.id)}" ${selected === item.id ? 'selected' : ''}>${esc(label)} ${counts[key]}</option>`;
   }).join('');
 }
 
@@ -100,6 +142,7 @@ class RoomScene {
     this.three = three;
     this.models = models;
     this.room = room;
+    this.pendingPhotoColors = new Set();
     this.holder = holder;
     this.floor = floorPlans[room];
     this.abort = new AbortController();
@@ -213,6 +256,27 @@ class RoomScene {
     this.updateCamera();
   }
 
+  furnitureAppearance(product, kind) {
+    const model = productModel(product, kind);
+    const image = imageUrl(product?.image || '');
+    const seedImage = initial.products.find((entry) => entry.id === product?.id)?.image;
+    if (!image || product?.model?.color || (model.color && image === seedImage)) return model;
+    let cached = photoColors.get(image);
+    if (!cached) {
+      cached = { promise: readPhotoColor(image).then((color) => { cached.color = color; }) };
+      if (photoColors.size >= 120) photoColors.delete(photoColors.keys().next().value);
+      photoColors.set(image, cached);
+    }
+    if (cached.color === undefined && !this.pendingPhotoColors.has(image)) {
+      this.pendingPhotoColors.add(image);
+      cached.promise.then(() => {
+        this.pendingPhotoColors.delete(image);
+        if (currentRoomScene === this) this.refresh();
+      });
+    }
+    return cached.color ? { ...model, color: cached.color } : model;
+  }
+
   refresh() {
     const mat = state.planner.mat;
     const doors = roomDoors(this.room, mat);
@@ -241,11 +305,13 @@ class RoomScene {
       this.meshes.delete(id);
     }
     for (const item of items) {
-      const shape = `${item.kind}/${item.w}/${item.h}/${item.rotation ?? 0}`;
+      const product = furnitureProduct(item);
+      const model = this.furnitureAppearance(product, item.kind);
+      const shape = JSON.stringify([item.kind, item.productId, item.w, item.h, item.rotation, model]);
       let entry = this.meshes.get(item.id);
       if (entry?.shape !== shape) {
         if (entry) this.models.disposeSceneObject(entry.node);
-        const node = this.models.buildFurniture(item, furnitureTypes[item.kind]);
+        const node = this.models.buildFurniture(item, furnitureTypes[item.kind], model);
         this.itemsGroup.add(node);
         entry = { shape, node };
         this.meshes.set(item.id, entry);
