@@ -1,0 +1,334 @@
+'use strict';
+
+// The floor-plan coordinates and furniture dimensions are in centimetres.
+const floorPlans = {
+  library: {
+    width: 1180, depth: 520, size: '11.8 × 4.8 m · 책장 앞 기준',
+    fixed: [
+      { x: 0, y: 0, w: 49, h: 60, text: '기둥', type: 'column' },
+      { x: 310, y: 0, w: 170, h: 80, text: '기둥', type: 'column' },
+      { x: 0, y: 480, w: 235, h: 40, text: '고정 책장', type: 'shelf' },
+      { x: 235, y: 480, w: 535, h: 40, text: '기둥', type: 'column' },
+      { x: 770, y: 480, w: 360, h: 40, text: '고정 책장', type: 'shelf' },
+      { x: 1130, y: 0, w: 50, h: 520, text: '고정 의자', type: 'bench', vertical: true },
+    ],
+    window: { x: 0, y: 63, w: 8, h: 415, text: '유리창', vertical: true },
+    access: { x: 690, y: 100, w: 85, h: 315 },
+  },
+  study: {
+    width: 560, depth: 410, size: '5.6 × 4.1 m',
+    fixed: [
+      { x: 500, y: 0, w: 60, h: 60, text: '기둥', type: 'column' },
+      { x: 480, y: 250, w: 80, h: 160, text: '기둥', type: 'column' },
+    ],
+    window: { x: 0, y: 0, w: 498, h: 7, text: '유리창' },
+    board: { x: 108, y: 405, w: 290, h: 5, text: '화이트보드 2.9 m' },
+  },
+};
+
+const furnitureTypes = {
+  kidtable: { label: '유아 테이블', short: '테이블', w: 95, h: 60, color: '#d6ae80' },
+  floorchair: { label: '좌식의자', short: '의자', w: 37, h: 38, color: '#e8cbb1' },
+  shoe: { label: '신발장', short: '신발장', w: 49, h: 28, color: '#afc1d5' },
+  bean: { label: '빈백', short: '빈백', w: 65, h: 80, color: '#c9b4d3', round: true },
+  stool: { label: '스툴', short: '스툴', w: 35, h: 35, color: '#bad1a8', round: true },
+  studytable: { label: '스터디 테이블', short: '테이블', w: 140, h: 80, color: '#d6ae80' },
+  studychair: { label: '기존 의자', short: '의자', w: 43, h: 43, color: '#bacbdc' },
+};
+
+const studySizes = {
+  'gaggum-rombus': [180, 120], 'desker-four': [140, 80], 'desker-oval': [160, 80],
+  'gaggum-light2': [140, 50], 'gaggum-light1': [70, 50], 'bestuhl-pilo': [160, 80],
+};
+const libraryDoorCenter = 734;
+
+function createPlanner() {
+  return {
+    mat: { width: 50, depth: 50, door: 105, buffer: 5, mode: 'cut', price: null, installation: 0,
+      purchase: null, active: false, visible: true, vendor: '' },
+    rooms: { library: null, study: null }, photos: { library: '', study: '' },
+    designs: { library: [], study: [] },
+    roomPhotos: { library: [], study: [] },
+  };
+}
+
+function validInt(value, min, max, fallback) {
+  return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
+function normalizeMat(old = {}) {
+  return {
+    width: validInt(old.width, 10, 3000, 50), depth: validInt(old.depth, 10, 3000, 50),
+    door: validInt(old.door, 40, 150, 105), buffer: validInt(old.buffer, 0, 30, 5),
+    mode: old.mode === 'whole' ? 'whole' : 'cut',
+    price: validInt(old.price, 0, 1_000_000_000, null), purchase: validInt(old.purchase, 0, 9999, null),
+    installation: validInt(old.installation, 0, 1_000_000_000, 0),
+    vendor: old.vendor === 'soriana-20t' ? old.vendor : '',
+    active: old.active === true, visible: old.visible !== false,
+  };
+}
+
+function designMatSettings(mat) {
+  const { active, ...settings } = mat;
+  return settings;
+}
+
+function normalizeFurniture(room, items) {
+  const { width, depth } = floorPlans[room];
+  const seen = new Set();
+  const furniture = [];
+  for (const item of items.slice(0, 120)) {
+    if (!item || !Object.hasOwn(furnitureTypes, item.kind) || !/^[-a-z0-9]{1,60}$/i.test(item.id) || seen.has(item.id)) continue;
+    const type = furnitureTypes[item.kind];
+    const w = validInt(item.w, 15, 300, type.w);
+    const h = validInt(item.h, 15, 300, type.h);
+    const x = validInt(item.x, 0, width - w, null);
+    const y = validInt(item.y, 0, depth - h, null);
+    if (x === null || y === null) continue;
+    seen.add(item.id);
+    const rotation = [0, 90, 180, 270].includes(item.rotation) ? item.rotation : 0;
+    furniture.push({ id: item.id, kind: item.kind, x, y, w, h, rotation });
+  }
+  return furniture;
+}
+
+function normalizePlanner(saved) {
+  const plan = createPlanner();
+  plan.mat = normalizeMat(saved?.mat ?? {});
+  for (const room of Object.keys(floorPlans)) {
+    const oldItems = saved?.rooms?.[room];
+    if (Array.isArray(oldItems)) plan.rooms[room] = normalizeFurniture(room, oldItems);
+    const image = saved?.photos?.[room];
+    if (typeof image === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(image) && image.length <= 1_500_000) {
+      plan.photos[room] = image;
+    }
+    const roomPhotos = saved?.roomPhotos?.[room];
+    if (Array.isArray(roomPhotos)) {
+      plan.roomPhotos[room] = roomPhotos.filter((photo) => typeof photo?.image === 'string' &&
+        /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(photo.image) && photo.image.length <= 750_000)
+        .map((photo) => ({ image: photo.image, name: String(photo.name || '현장 사진').slice(0, 160) }));
+    }
+    const designs = saved?.designs?.[room];
+    if (!Array.isArray(designs)) continue;
+    const seen = new Set();
+    for (const design of designs) {
+      const name = typeof design?.name === 'string' ? design.name.trim().slice(0, 60) : '';
+      if (!name || !/^[a-z0-9-]{1,60}$/i.test(design.id) || seen.has(design.id) || !Array.isArray(design.items)) continue;
+      seen.add(design.id);
+      plan.designs[room].push({
+        id: design.id, name, items: normalizeFurniture(room, design.items),
+        savedAt: typeof design.savedAt === 'string' && Number.isFinite(Date.parse(design.savedAt)) ? design.savedAt : '',
+        ...(room === 'library' ? { mat: designMatSettings(normalizeMat(design.mat ?? {})) } : {}),
+      });
+    }
+  }
+  return plan;
+}
+
+function roomDoors(room, mat) {
+  if (room === 'library') {
+    const radius = mat.door + mat.buffer;
+    return [
+      { x: libraryDoorCenter - mat.door, y: 0, r: radius, leaf: mat.door, dx: 1, dy: 1, clip: libraryDoorCenter },
+      { x: libraryDoorCenter + mat.door, y: 0, r: radius, leaf: mat.door, dx: -1, dy: 1, clip: libraryDoorCenter },
+    ];
+  }
+  return [{ x: 7, y: 410, r: 102, leaf: 97, dx: 1, dy: -1 }];
+}
+
+function doorMatCutout(room, doors) {
+  if (room !== 'library') return null;
+  const [left, right] = doors;
+  return { x: left.x, y: left.y, w: right.x - left.x, h: Math.max(left.r, right.r) };
+}
+
+function rectangleIntersection(a, b) {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const w = Math.min(a.x + a.w, b.x + b.w) - x;
+  const h = Math.min(a.y + a.h, b.y + b.h) - y;
+  return w > 0 && h > 0 ? { x, y, w, h } : null;
+}
+
+function removeRectangle(rect, fixed) {
+  const hit = rectangleIntersection(rect, fixed);
+  if (!hit) return [rect];
+  return [
+    { x: rect.x, y: rect.y, w: rect.w, h: hit.y - rect.y },
+    { x: rect.x, y: hit.y + hit.h, w: rect.w, h: rect.y + rect.h - hit.y - hit.h },
+    { x: rect.x, y: hit.y, w: hit.x - rect.x, h: hit.h },
+    { x: hit.x + hit.w, y: hit.y, w: rect.x + rect.w - hit.x - hit.w, h: hit.h },
+  ].filter(({ w, h }) => w > 0 && h > 0);
+}
+
+// Integrate the quarter-disc intersection rather than subtracting a bounding box.
+function swingArea(rect, door) {
+  const { x, y, dx, dy, r, clip } = door;
+  let from = dx === 1 ? rect.x - x : x - rect.x - rect.w;
+  let to = from + rect.w;
+  const bottom = dy === 1 ? rect.y - y : y - rect.y - rect.h;
+  const low = Math.max(0, bottom);
+  const high = Math.min(r, bottom + rect.h);
+  from = Math.max(0, from);
+  to = Math.min(r, to, clip === undefined ? r : Math.abs(clip - x));
+  if (from >= to || low >= high) return 0;
+  const xAt = (height) => Math.sqrt(Math.max(0, r * r - height * height));
+  const flatEnd = Math.min(to, xAt(high));
+  const slopeStart = Math.max(from, flatEnd);
+  const slopeEnd = Math.min(to, xAt(low));
+  const integral = (n) => (n * Math.sqrt(Math.max(0, r * r - n * n)) + r * r * Math.asin(n / r)) / 2;
+  const flat = Math.max(0, flatEnd - from) * (high - low);
+  return flat + (slopeStart < slopeEnd ? integral(slopeEnd) - integral(slopeStart) - low * (slopeEnd - slopeStart) : 0);
+}
+
+function openFloor(room, mat) {
+  const { width, depth, fixed } = floorPlans[room];
+  const doors = roomDoors(room, mat);
+  const cutout = doorMatCutout(room, doors);
+  const exclusions = cutout ? [...fixed, cutout] : fixed;
+  const arcs = cutout ? [] : doors;
+  const pieces = exclusions.reduce(
+    (rectangles, fixture) => rectangles.flatMap((rect) => removeRectangle(rect, fixture)),
+    [{ x: 0, y: 0, w: width, h: depth }],
+  );
+  function area(rect) {
+    return pieces.reduce((sum, piece) => {
+      const hit = rectangleIntersection(rect, piece);
+      if (!hit) return sum;
+      return sum + Math.max(0, hit.w * hit.h - arcs.reduce((removed, door) => removed + swingArea(hit, door), 0));
+    }, 0);
+  }
+  return { area, total: area({ x: 0, y: 0, w: width, h: depth }) };
+}
+
+let cachedMatKey;
+let cachedMatPlan;
+
+function matPlan(mat) {
+  const key = [mat.width, mat.depth, mat.door, mat.buffer, mat.mode].join('/');
+  if (key === cachedMatKey) return cachedMatPlan;
+  const room = floorPlans.library;
+  const floor = openFloor('library', mat);
+  let best;
+  for (const [w, h] of [[mat.width, mat.depth], [mat.depth, mat.width]]) {
+    for (const startX of [0, room.width % w - w]) {
+      for (const startY of [0, room.depth % h - h]) {
+        const cells = [];
+        let full = 0;
+        for (let y = startY; y < room.depth; y += h) {
+          for (let x = startX; x < room.width; x += w) {
+            const rect = { x, y, w, h };
+            const area = floor.area(rect);
+            if (area <= .0001) continue;
+            const whole = w * h - area < .0001;
+            if (whole) full += 1;
+            if (whole || mat.mode === 'cut') cells.push({ ...rect, whole });
+          }
+        }
+        const score = mat.mode === 'cut' ? -cells.length : full;
+        if (!best || score > best.score || (score === best.score && full > best.full)) {
+          best = { cells, w, h, score, full, count: cells.length, area: floor.total,
+            covered: mat.mode === 'cut' ? floor.total : full * w * h };
+        }
+      }
+    }
+  }
+  // Use intact sheets first when visualising a purchase below the calculated count.
+  best.cells.sort((a, b) => Number(b.whole) - Number(a.whole));
+  cachedMatKey = key;
+  cachedMatPlan = best;
+  return best;
+}
+
+function purchaseQuantity(mat) {
+  return mat.purchase ?? matPlan(mat).count;
+}
+
+function furnitureFits(room, item, items, mat, keepAccess = false) {
+  const floor = floorPlans[room];
+  if (item.x < 0 || item.y < 0 || item.x + item.w > floor.width || item.y + item.h > floor.depth) return false;
+  if (floor.fixed.some((fixture) => rectangleIntersection(item, fixture))) return false;
+  const doors = roomDoors(room, mat);
+  const cutout = doorMatCutout(room, doors);
+  if (cutout ? rectangleIntersection(item, cutout) : doors.some((door) => swingArea(item, door) > .0001)) return false;
+  if (keepAccess && floor.access && rectangleIntersection(item, floor.access)) return false;
+  return !items.some((other) => other.id !== item.id && rectangleIntersection(other, item));
+}
+
+function bestPosition(room, item, items, mat, preferred, avoidAccess, region = null) {
+  const { width, depth } = floorPlans[room];
+  const { x: left, y: top, w, h } = region ?? { x: 0, y: 0, w: width, h: depth };
+  const right = left + w;
+  const bottom = top + h;
+  let best = null;
+  let score = Infinity;
+  const consider = (cx, cy) => {
+    const x = Math.round(cx - item.w / 2);
+    const y = Math.round(cy - item.h / 2);
+    if (x < left || y < top || x + item.w > right || y + item.h > bottom) return;
+    const distance = (cx - preferred[0]) ** 2 + (cy - preferred[1]) ** 2;
+    const candidate = { ...item, x, y };
+    if (distance < score && furnitureFits(room, candidate, items, mat, avoidAccess)) {
+      best = candidate;
+      score = distance;
+    }
+  };
+  consider(...preferred);
+  if (best) return best;
+  for (let y = top; y + item.h <= bottom; y += 10) {
+    for (let x = left; x + item.w <= right; x += 10) consider(x + item.w / 2, y + item.h / 2);
+  }
+  return best;
+}
+
+function libraryShoePosition(item, items, mat) {
+  const rightDoor = roomDoors('library', mat)[1];
+  const region = { x: rightDoor.x, y: 0, w: 125, h: Math.max(115, rightDoor.r + 20) };
+  const rotation = item.rotation ?? 0;
+  const sideOn = rotation % 180 !== 0;
+  const cabinet = { ...item, rotation: 180, w: sideOn ? item.h : item.w, h: sideOn ? item.w : item.h };
+  return bestPosition('library', cabinet, items, mat,
+    [region.x + region.w - Math.max(45, cabinet.w / 2), cabinet.h / 2 + 10], true, region);
+}
+
+function preferredLibraryPosition(kind, index, width, depth) {
+  const centers = {
+    kidtable: [[178, 245], [380, 245], [580, 245]],
+    floorchair: [[178, 190], [178, 300], [380, 190], [380, 300], [580, 190], [580, 300]],
+    bean: [[930, 207], [1035, 207], [980, 315]],
+    stool: [[168, 393], [275, 393], [380, 393]],
+  };
+  return centers[kind]?.[index] ?? [width / 2, depth / 2];
+}
+
+function preferredStudyPosition(kind, index, tables) {
+  if (kind === 'studytable') return [[158, 190], [380, 190], [158, 330], [380, 330]][index] ?? [280, 230];
+  const table = tables[Math.floor(index / 4)];
+  if (!table) return [280, 275];
+  return [
+    table.x + table.w * (index % 2 ? .73 : .27),
+    index % 4 < 2 ? table.y - 28 : table.y + table.h + 28,
+  ];
+}
+
+function generateFurniture(room, requested, mat) {
+  const { width, depth } = floorPlans[room];
+  const items = [];
+  let unplaced = 0;
+  for (const { kind, count, w, h } of requested) {
+    const take = Math.max(0, Math.min(60 - items.length, count));
+    unplaced += count - take;
+    for (let index = 0; index < take; index += 1) {
+      const facesSouth = (kind === 'studychair' && index % 4 < 2) || (kind === 'floorchair' && index % 2 === 0);
+      const draft = { id: `${kind}-${index + 1}`, kind, w, h, rotation: facesSouth ? 180 : 0 };
+      const preferred = room === 'library'
+        ? preferredLibraryPosition(kind, index, width, depth)
+        : preferredStudyPosition(kind, index, items.filter((p) => p.kind === 'studytable'));
+      const position = room === 'library' && kind === 'shoe'
+        ? libraryShoePosition(draft, items, mat) : bestPosition(room, draft, items, mat, preferred, true);
+      if (position) items.push(position);
+      else unplaced += 1;
+    }
+  }
+  return { items, unplaced };
+}

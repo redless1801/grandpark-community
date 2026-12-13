@@ -1,0 +1,403 @@
+'use strict';
+
+const sceneViewpoints = {
+  study: [
+    { id: 'overview', name: '전체 보기', theta: -.59, elevation: .61 },
+    { id: 'window', name: '창과 테이블', position: [.12, 1.62, .88], target: [.72, .92, .20] },
+  ],
+  library: [
+    { id: 'overview', name: '전체 보기', theta: -2.70, elevation: .62 },
+    { id: 'entrance', name: '출입구에서 책장 쪽', position: [.64, 1.58, .15], target: [.14, .98, .72] },
+    { id: 'bench', name: '고정 벤치 쪽', position: [.68, 1.54, .46], target: [.96, 1.05, .52] },
+    { id: 'window', name: '창과 책장 쪽', position: [.35, 1.60, .38], target: [.04, 1.05, .77] },
+  ],
+};
+
+const roomPhotoDescriptions = {
+  study: '창가 롤 블라인드, 짙은 회색 바닥, 목재 테이블과 검은 의자',
+  library: '밝은 목재 고정 책장, 크림색 벤치와 검은 펜던트 조명, 유리 양개문',
+};
+
+let currentRoomScene;
+let sceneVisit = 0;
+let engine;
+const sceneCameras = {};
+const clampValue = (n, min, max) => Math.min(max, Math.max(min, n));
+
+function sceneMarkup(room) {
+  const presets = sceneViewpoints[room];
+  return `<div class="scene-editor">
+    <div class="scene-toolbar">
+      <label class="scene-view-label">시점
+        <select id="scene-viewpoint" data-scene-action="viewpoint" aria-label="3D 시점">
+          ${presets.map(({ id, name }) => `<option value="${id}">${name}</option>`).join('')}
+        </select>
+      </label>
+      <div class="scene-camera-tools" aria-label="3D 카메라 조작">
+        <button type="button" class="secondary scene-control" data-scene-action="left" aria-label="왼쪽으로 보기 회전" title="왼쪽 회전">↶</button>
+        <button type="button" class="secondary scene-control" data-scene-action="right" aria-label="오른쪽으로 보기 회전" title="오른쪽 회전">↷</button>
+        <button type="button" class="secondary scene-control" data-scene-action="zoom-in" aria-label="3D 확대" title="확대">${icon('plus')}</button>
+        <button type="button" class="secondary scene-control" data-scene-action="zoom-out" aria-label="3D 축소" title="축소">${icon('minus')}</button>
+        <button type="button" class="secondary" data-scene-action="reset" aria-label="3D 전체 보기 초기화">초기화</button>
+      </div>
+    </div>
+    <div class="scene-surface" id="scene-surface" aria-label="${views[room]} 3D 배치도">
+      <div class="scene-loading" id="scene-loading" role="status">3D 공간을 여는 중입니다…</div>
+      <p class="scene-move-status" id="scene-move-status" role="status" hidden></p>
+    </div>
+    <div class="scene-bottom">
+      <label class="scene-view-label">가구 선택 <select id="scene-furniture" data-scene-action="select" aria-label="3D에서 선택할 가구"></select></label>
+      <span id="scene-furniture-hint">가구는 끌어서 이동하고 빈 바닥을 끌면 시점이 회전합니다.</span>
+    </div>
+  </div>`;
+}
+
+function releaseRoomScene() {
+  sceneVisit += 1;
+  currentRoomScene?.dispose();
+  currentRoomScene = null;
+}
+
+async function beginRoomScene(room) {
+  const holder = byId('scene-surface');
+  if (!holder) return;
+  const visit = sceneVisit;
+  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js')]);
+  try {
+    const [three, models] = await loaded;
+    if (visit !== sceneVisit || !holder.isConnected) return;
+    currentRoomScene = new RoomScene(three, models, room, holder);
+    byId('scene-loading').hidden = true;
+    currentRoomScene.refresh();
+  } catch {
+    if (visit !== sceneVisit || !holder.isConnected) return;
+    if (engine === loaded && !currentRoomScene) engine = undefined;
+    currentRoomScene?.dispose();
+    currentRoomScene = null;
+    byId('scene-loading').textContent = '이 브라우저에서 3D를 열 수 없습니다. 평면도·배치에서 가구를 편집할 수 있습니다.';
+    byId('scene-loading').hidden = false;
+  }
+}
+
+function refreshRoomScene() {
+  currentRoomScene?.refresh();
+}
+
+function syncSceneFurniture(room) {
+  const picker = byId('scene-furniture');
+  if (!picker) return;
+  const items = plannerItems();
+  const counts = {};
+  const selected = selectedFurniture[room];
+  picker.innerHTML = '<option value="">가구 선택</option>' + items.map((item) => {
+    counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+    return `<option value="${esc(item.id)}" ${selected === item.id ? 'selected' : ''}>${furnitureTypes[item.kind].label} ${counts[item.kind]}</option>`;
+  }).join('');
+}
+
+class RoomScene {
+  constructor(three, models, room, holder) {
+    this.three = three;
+    this.models = models;
+    this.room = room;
+    this.holder = holder;
+    this.floor = floorPlans[room];
+    this.abort = new AbortController();
+    this.renderer = new three.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.8));
+    this.renderer.outputColorSpace = three.SRGBColorSpace;
+    this.renderer.toneMapping = three.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.23;
+    this.canvas = this.renderer.domElement;
+    this.canvas.setAttribute('aria-hidden', 'true');
+    this.canvas.dataset.room = room;
+    holder.prepend(this.canvas);
+
+    this.scene = new three.Scene();
+    this.camera = new three.PerspectiveCamera(43, 1, .035, 120);
+    this.pointer = new three.Vector2();
+    this.ray = new three.Raycaster();
+    this.floorPlane = new three.Plane(new three.Vector3(0, 1, 0), -.02);
+    this.scene.add(new three.HemisphereLight('#f0f4f3', '#776a58', 2.15));
+    const sunlight = new three.DirectionalLight('#fff3dc', 2.3);
+    sunlight.position.set(-3, 9, -4);
+    this.scene.add(sunlight);
+    const fill = new three.DirectionalLight('#dce9fd', .87);
+    fill.position.set(4, 5, 10);
+    this.scene.add(fill);
+    this.itemsGroup = new three.Group();
+    this.scene.add(this.itemsGroup);
+    this.meshes = new Map();
+
+    const { signal } = this.abort;
+    this.canvas.addEventListener('pointerdown', (event) => this.pointerDown(event), { signal });
+    this.canvas.addEventListener('pointermove', (event) => this.pointerMove(event), { signal });
+    this.canvas.addEventListener('pointerup', (event) => this.pointerUp(event), { signal });
+    this.canvas.addEventListener('pointercancel', (event) => this.pointerUp(event), { signal });
+    this.canvas.addEventListener('wheel', (event) => {
+      if (this.gesture?.item) return;
+      event.preventDefault();
+      this.zoom(Math.exp(clampValue(event.deltaY, -400, 400) * -.0015));
+    }, { signal, passive: false });
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(holder);
+    this.resize();
+    const saved = sceneCameras[room];
+    if (saved) {
+      this.cameraSettings = { ...saved };
+      byId('scene-viewpoint').value = saved.preset;
+      this.updateCamera();
+    } else {
+      this.setViewpoint('overview');
+    }
+  }
+
+  resize() {
+    const width = this.holder.clientWidth;
+    const height = this.holder.clientHeight;
+    if (!width || !height) return;
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    if (this.cameraSettings) this.updateCamera();
+  }
+
+  setViewpoint(id) {
+    const THREE = this.three;
+    const presets = sceneViewpoints[this.room];
+    const preset = presets.find((entry) => entry.id === id) ?? presets[0];
+    const w = this.floor.width / 100;
+    const d = this.floor.depth / 100;
+    const target = preset.target
+      ? new THREE.Vector3(preset.target[0] * w, preset.target[1], preset.target[2] * d)
+      : new THREE.Vector3(w / 2, .48, d / 2);
+    if (preset.position) {
+      const offset = new THREE.Vector3(preset.position[0] * w, preset.position[1], preset.position[2] * d).sub(target);
+      const spherical = new THREE.Spherical().setFromVector3(offset);
+      this.cameraSettings = { preset: preset.id, target, theta: spherical.theta,
+        elevation: Math.PI / 2 - spherical.phi, radius: spherical.radius, zoom: 1 };
+    } else {
+      this.cameraSettings = { preset: preset.id, target, theta: preset.theta, elevation: preset.elevation, radius: null, zoom: 1 };
+    }
+    byId('scene-viewpoint').value = preset.id;
+    this.updateCamera();
+  }
+
+  updateCamera() {
+    const { theta, elevation, zoom, radius, target } = this.cameraSettings;
+    const maxDimension = Math.max(this.floor.width, this.floor.depth) / 100;
+    const fit = Math.max(.80, 1.73 / this.camera.aspect) * maxDimension * (this.room === 'library' ? 1.11 : 1.29);
+    const distance = (radius ?? fit) / zoom;
+    this.camera.position.setFromSphericalCoords(distance, Math.PI / 2 - elevation, theta).add(target);
+    this.camera.lookAt(target);
+    this.camera.updateMatrixWorld();
+    sceneCameras[this.room] = { ...this.cameraSettings };
+    this.draw();
+  }
+
+  draw() {
+    if (this.architecture) this.models.setCutaway(this.architecture, this.camera, this.floor);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  orbit(dx, dy) {
+    const camera = this.cameraSettings;
+    camera.theta -= dx;
+    camera.elevation = clampValue(camera.elevation + dy, -.16, 1.44);
+    this.updateCamera();
+  }
+
+  zoom(factor) {
+    const camera = this.cameraSettings;
+    camera.zoom = clampValue(camera.zoom * factor, .47, 2.8);
+    this.updateCamera();
+  }
+
+  refresh() {
+    const mat = state.planner.mat;
+    const doors = roomDoors(this.room, mat);
+    this.matCutout = doorMatCutout(this.room, doors);
+    const key = JSON.stringify(doors);
+    if (this.architectureKey !== key) {
+      if (this.architecture) this.models.disposeSceneObject(this.architecture.root);
+      this.architecture = this.models.buildRoom(this.scene, this.room, this.floor, doors);
+      this.architectureKey = key;
+    }
+    const plan = this.room === 'library' && mat.visible ? matPlan(mat) : null;
+    const count = plan ? purchaseQuantity(mat) : 0;
+    if (this.overlayKey !== key || this.overlayPlan !== plan || this.overlayCount !== count) {
+      if (this.overlay) this.models.disposeSceneObject(this.overlay);
+      this.overlay = this.models.buildFloorOverlay(this.floor, doors, this.matCutout, plan, count);
+      this.scene.add(this.overlay);
+      this.overlayKey = key;
+      this.overlayPlan = plan;
+      this.overlayCount = count;
+    }
+    const items = plannerItems();
+    const ids = new Set(items.map(({ id }) => id));
+    for (const [id, { node }] of this.meshes) {
+      if (ids.has(id)) continue;
+      this.models.disposeSceneObject(node);
+      this.meshes.delete(id);
+    }
+    for (const item of items) {
+      const shape = `${item.kind}/${item.w}/${item.h}/${item.rotation ?? 0}`;
+      let entry = this.meshes.get(item.id);
+      if (entry?.shape !== shape) {
+        if (entry) this.models.disposeSceneObject(entry.node);
+        const node = this.models.buildFurniture(item, furnitureTypes[item.kind]);
+        this.itemsGroup.add(node);
+        entry = { shape, node };
+        this.meshes.set(item.id, entry);
+      }
+      this.positionItem(entry.node, item);
+    }
+    const selected = items.find((item) => item.id === selectedFurniture[this.room]);
+    this.highlight(selected, selected && !furnitureFits(this.room, selected, items, mat));
+    syncSceneFurniture(this.room);
+    this.draw();
+  }
+
+  positionItem(node, item) {
+    const x = item.x + item.w / 2;
+    const y = item.y + item.h / 2;
+    const cutout = this.matCutout;
+    const bare = cutout && x >= cutout.x && x < cutout.x + cutout.w && y >= cutout.y && y < cutout.y + cutout.h;
+    const onMat = !bare && this.overlayPlan?.cells.some((cell, index) => index < this.overlayCount &&
+      x >= cell.x && x < cell.x + cell.w && y >= cell.y && y < cell.y + cell.h);
+    node.position.set(x / 100, onMat ? .021 : .001, y / 100);
+  }
+
+  highlight(item, blocked = false) {
+    if (!item) {
+      if (this.marker) this.models.disposeSceneObject(this.marker);
+      this.marker = null;
+      return;
+    }
+    const key = `${item.w}/${item.h}/${blocked}`;
+    if (!this.marker || key !== this.markerKey) {
+      if (this.marker) this.models.disposeSceneObject(this.marker);
+      this.marker = this.models.outlineFurniture(item, blocked ? '#e87861' : '#76b98b');
+      this.markerKey = key;
+      this.scene.add(this.marker);
+    }
+    this.positionItem(this.marker, item);
+    this.marker.position.y = .028;
+  }
+
+  aimRay(event) {
+    const bounds = this.canvas.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) / bounds.width;
+    const y = (event.clientY - bounds.top) / bounds.height;
+    this.pointer.set(x * 2 - 1, 1 - y * 2);
+    this.ray.setFromCamera(this.pointer, this.camera);
+  }
+
+  groundPoint() {
+    return this.ray.ray.intersectPlane(this.floorPlane, new this.three.Vector3());
+  }
+
+  pointerDown(event) {
+    if (this.gesture || event.button !== 0) return;
+    this.aimRay(event);
+    const hits = event.shiftKey ? [] : this.ray.intersectObjects(this.itemsGroup.children, true)
+      .filter((hit) => !hit.object.userData.contactShadow);
+    let object = hits[0]?.object;
+    while (object && !object.userData.furnitureId) object = object.parent;
+    const item = plannerItems().find((entry) => entry.id === object?.userData.furnitureId);
+    const ground = item && this.groundPoint();
+    this.gesture = {
+      pointer: event.pointerId, x: event.clientX, y: event.clientY, item: ground ? item : null,
+      ground, original: item ? { ...item } : null,
+    };
+    this.canvas.setPointerCapture(event.pointerId);
+    this.canvas.classList.add('scene-is-moving');
+    if (item) {
+      selectedFurniture[this.room] = item.id;
+      redrawFloor();
+    }
+  }
+
+  pointerMove(event) {
+    const action = this.gesture;
+    if (!action || action.pointer !== event.pointerId) return;
+    const dx = event.clientX - action.x;
+    const dy = event.clientY - action.y;
+    if (!dx && !dy) return;
+    action.x = event.clientX;
+    action.y = event.clientY;
+    if (!action.item) {
+      this.orbit(dx * .007, dy * .006);
+      return;
+    }
+    this.aimRay(event);
+    const ground = this.groundPoint();
+    if (!ground) return;
+    const next = { ...action.original,
+      x: Math.round(action.original.x + 100 * (ground.x - action.ground.x)),
+      y: Math.round(action.original.y + 100 * (ground.z - action.ground.z)),
+    };
+    action.next = next;
+    const blocked = !furnitureFits(this.room, next, plannerItems(), state.planner.mat);
+    this.positionItem(this.meshes.get(next.id).node, next);
+    this.highlight(next, blocked);
+    const status = byId('scene-move-status');
+    status.hidden = !blocked;
+    if (blocked && !status.textContent) status.textContent = '벽, 문 개폐 범위 또는 가구와 겹칩니다.';
+    this.draw();
+  }
+
+  pointerUp(event) {
+    const action = this.gesture;
+    if (!action || action.pointer !== event.pointerId) return;
+    this.gesture = null;
+    this.canvas.classList.remove('scene-is-moving');
+    byId('scene-move-status').hidden = true;
+    if (action.next && event.type === 'pointerup' && replaceFurniture(action.item, action.next)) return;
+    if (action.item) this.refresh();
+  }
+
+  dispose() {
+    this.abort.abort();
+    this.observer.disconnect();
+    this.models.disposeSceneObject(this.scene);
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.canvas.remove();
+  }
+}
+
+function bindRoomScene() {
+  byId('workspace').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-scene-action]');
+    if (!button || !currentRoomScene) return;
+    const scene = currentRoomScene;
+    switch (button.dataset.sceneAction) {
+      case 'left': scene.orbit(.24, 0); break;
+      case 'right': scene.orbit(-.24, 0); break;
+      case 'zoom-in': scene.zoom(1.16); break;
+      case 'zoom-out': scene.zoom(1 / 1.16); break;
+      case 'reset': scene.setViewpoint('overview'); break;
+    }
+  });
+  byId('workspace').addEventListener('change', (event) => {
+    if (!currentRoomScene) return;
+    switch (event.target.dataset.sceneAction) {
+      case 'viewpoint':
+        currentRoomScene.setViewpoint(event.target.value);
+        break;
+      case 'select':
+        selectedFurniture[state.view] = event.target.value;
+        redrawFloor();
+        break;
+    }
+  });
+  byId('workspace').addEventListener('keydown', (event) => {
+    if (event.target.id !== 'scene-furniture' || !event.shiftKey) return;
+    const delta = { ArrowUp: [0, -5], ArrowDown: [0, 5], ArrowLeft: [-5, 0], ArrowRight: [5, 0] }[event.key];
+    const item = selectedItem();
+    if (!delta || !item) return;
+    event.preventDefault();
+    replaceFurniture(item, { ...item, x: item.x + delta[0], y: item.y + delta[1] });
+  });
+}

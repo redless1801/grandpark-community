@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#eff1eb">
+  <meta name="description" content="롯데캐슬그랑파르크 작은도서관과 스터디룸 가구 구매 견적">
+  <title>공간 구성 견적 · 롯데캐슬그랑파르크</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/planner.css">
+  <link rel="stylesheet" href="/room3d.css">
+  <script src="/floorplan.js" defer></script>
+  <script src="/planner.js" defer></script>
+  <script src="/room3d.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="프로젝트 메뉴">
+      <div class="identity">
+        <span class="identity-icon" data-icon="building"></span>
+        <div><strong>롯데캐슬그랑파르크</strong><small>커뮤니티 공간</small></div>
+      </div>
+      <p class="nav-label">구매 계획</p>
+      <nav id="nav">
+        <button type="button" data-view="library"><span data-icon="book"></span>작은도서관</button>
+        <button type="button" data-view="study"><span data-icon="desk"></span>스터디룸</button>
+        <button type="button" data-view="pending"><span data-icon="inbox"></span>확인 대기<span class="nav-count" id="pending-count">0</span></button>
+      </nav>
+      <div class="sidebar-footer">
+        <button type="button" class="backup-button" id="backup"><span data-icon="archive"></span>견적 백업</button>
+        <p><span></span>이 브라우저에 저장됩니다</p>
+      </div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <div class="breadcrumb"><span>커뮤니티 공간</span><span data-icon="chevron"></span><strong id="breadcrumb">작은도서관</strong></div>
+        <button type="button" class="primary" id="add"><span data-icon="plus"></span><span>상품 링크 추가</span></button>
+      </header>
+      <div class="main-content">
+        <section class="hero" aria-labelledby="main-title">
+          <div class="hero-image" role="img" aria-label="작은도서관 공간 구상 이미지"></div>
+          <div class="hero-copy">
+            <p>롯데캐슬그랑파르크</p>
+            <h1 id="main-title">공간 구성 견적</h1>
+            <div>작은도서관과 스터디룸 비품을 비교하고<br>필요한 수량에 맞춰 구매 비용을 확인하세요.</div>
+          </div>
+        </section>
+        <section class="metrics" id="metrics" aria-label="공간별 견적 요약"></section>
+        <div id="room-tabs" class="room-tabs" aria-label="공간 작업"></div>
+        <div id="workspace" class="workspace" aria-live="off"></div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="product-dialog" aria-labelledby="dialog-title">
+    <form id="product-form">
+      <div class="dialog-head">
+        <div><h2 id="dialog-title">상품 링크 추가</h2><p>판매처 링크에서 상품명, 표시 가격, 이미지를 가져옵니다.</p></div>
+        <button type="button" class="icon-button" data-close="product-dialog" aria-label="닫기"><span data-icon="close"></span></button>
+      </div>
+      <label for="product-url">상품 링크</label>
+      <div class="fetch-row">
+        <input type="url" id="product-url" placeholder="https://…" maxlength="2048" required>
+        <button type="button" id="fetch-product" class="secondary"><span data-icon="link"></span>정보 가져오기</button>
+      </div>
+      <p id="fetch-status" class="fetch-status" role="status" hidden></p>
+      <div class="form-columns">
+        <div><label for="product-category">품목</label><select id="product-category"></select></div>
+        <div id="seats-field" hidden><label for="product-seats">테이블 1개당 좌석</label><input type="number" id="product-seats" min="1" max="99" value="4"></div>
+        <div><label for="product-name">상품명</label><input id="product-name" placeholder="상품명 입력" maxlength="180"></div>
+        <div><label for="product-store">판매처</label><input id="product-store" placeholder="판매처 입력" maxlength="65"></div>
+        <div><label for="product-price">단가 (원)</label><input type="number" id="product-price" placeholder="미확인은 비워두세요" min="0" max="1000000000" step="1"></div>
+      </div>
+      <label for="product-image">상품 이미지</label>
+      <div class="fetch-row image-fields">
+        <input type="url" id="product-image" placeholder="이미지 주소 (선택)" maxlength="2048" aria-describedby="image-paste-help">
+        <label class="secondary file-label" for="product-file"><span data-icon="upload"></span>사진 첨부</label>
+        <input type="file" id="product-file" accept="image/jpeg,image/png,image/webp,image/avif" class="visually-hidden">
+      </div>
+      <p id="image-paste-help" class="subtle image-status">사진을 복사한 뒤 이 창에서 Ctrl+V 또는 ⌘+V로 붙여넣으세요.</p>
+      <div class="product-image-preview">
+        <img id="product-image-preview" alt="상품 사진 미리보기" referrerpolicy="no-referrer" hidden>
+        <p id="image-status" class="subtle" role="status" hidden></p>
+      </div>
+      <label for="product-note">옵션·배송 메모</label>
+      <textarea id="product-note" rows="2" maxlength="300" placeholder="예: 멀티탭 옵션가와 설치비 별도"></textarea>
+      <div class="dialog-actions">
+        <button type="button" class="text-button danger" id="remove-product" hidden>목록에서 삭제</button>
+        <div class="dialog-right">
+          <button type="button" class="secondary" data-close="product-dialog">취소</button>
+          <button type="submit" class="primary" id="save-product">상품 저장</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="backup-dialog" aria-labelledby="backup-title">
+    <div class="dialog-head">
+      <div><h2 id="backup-title">견적 백업</h2><p>상품 목록, 견적, 저장한 배치안을 파일로 저장하거나 복원합니다.</p></div>
+      <button type="button" class="icon-button" data-close="backup-dialog" aria-label="닫기"><span data-icon="close"></span></button>
+    </div>
+    <p id="backup-status" class="fetch-status" role="status" hidden></p>
+    <div class="dialog-actions">
+      <label class="secondary file-label" for="restore-file"><span data-icon="upload"></span>파일에서 복원</label>
+      <input type="file" id="restore-file" accept=".json,application/json" class="visually-hidden">
+      <button type="button" class="primary" id="download-backup"><span data-icon="download"></span>백업 내려받기</button>
+    </div>
+  </dialog>
+  <dialog id="design-dialog" aria-labelledby="design-title">
+    <div class="dialog-head">
+      <div><h2 id="design-title">배치안 저장·불러오기</h2><p id="design-caption"></p></div>
+      <button type="button" class="icon-button" data-close="design-dialog" aria-label="닫기"><span data-icon="close"></span></button>
+    </div>
+    <form id="design-form">
+      <label for="design-name">배치안 이름</label>
+      <div class="design-form-row">
+        <input id="design-name" maxlength="60" placeholder="예: 창가 독서 공간" required>
+        <button class="primary" type="submit"><span data-icon="archive"></span>현재 배치 저장</button>
+      </div>
+    </form>
+    <p id="design-status" class="fetch-status" role="status" hidden></p>
+    <section class="saved-designs" aria-labelledby="saved-designs-title">
+      <h3 id="saved-designs-title">저장된 배치안</h3>
+      <div id="design-list"></div>
+    </section>
+  </dialog>
+  <dialog id="plan-photo-dialog" aria-labelledby="plan-photo-title">
+    <div class="dialog-head">
+      <div><h2 id="plan-photo-title">평면도 사진</h2><p id="plan-photo-caption"></p></div>
+      <button type="button" class="icon-button" data-close="plan-photo-dialog" aria-label="닫기"><span data-icon="close"></span></button>
+    </div>
+    <img id="plan-photo-preview" alt="첨부한 평면도 원본" hidden>
+    <div class="dialog-actions">
+      <label class="secondary file-label" for="plan-photo-input"><span data-icon="upload"></span>사진 첨부</label>
+      <input type="file" id="plan-photo-input" accept="image/jpeg,image/png,image/webp" class="visually-hidden">
+    </div>
+  </dialog>
+  <dialog id="room-photos-dialog" aria-labelledby="room-photos-title">
+    <div class="dialog-head">
+      <div><h2 id="room-photos-title">현장 사진</h2><p id="room-photo-reference"></p></div>
+      <button type="button" class="icon-button" data-close="room-photos-dialog" aria-label="닫기"><span data-icon="close"></span></button>
+    </div>
+    <div id="room-photo-gallery"></div>
+    <p id="room-photo-status" class="subtle" role="status" hidden></p>
+    <div class="dialog-actions">
+      <label class="secondary file-label" for="room-photos-input"><span data-icon="upload"></span>현장 사진 첨부</label>
+      <input type="file" id="room-photos-input" accept="image/jpeg,image/png,image/webp" class="visually-hidden" multiple>
+    </div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

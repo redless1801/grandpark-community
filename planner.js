@@ -1,0 +1,757 @@
+'use strict';
+
+const selectedFurniture = { library: '', study: '' };
+let furnitureDrag = null;
+let photoRoom = 'library';
+let roomGallery = 'library';
+let roomPhotoIndex = 0;
+const matVendorId = 'soriana-20t';
+const centimetres = (value) => `${value} cm`;
+const areaText = (value) => `${(value / 10_000).toFixed(2)} m²`;
+
+function useMatVendor(product) {
+  const mat = state.planner.mat;
+  Object.assign(mat, {
+    price: product.price, installation: product.installation ?? 0, purchase: null,
+    vendor: product.id, mode: 'cut',
+  });
+  if (product.matWidth && product.matDepth) {
+    mat.width = product.matWidth;
+    mat.depth = product.matDepth;
+  }
+}
+
+function matchFurniture(room) {
+  if (room === 'library') {
+    return Object.entries(furnitureTypes).slice(0, 5).map(([kind, type]) =>
+      ({ kind, w: type.w, h: type.h, count: state.quantities[kind] }));
+  }
+  const product = currentProduct(state.studyMode);
+  const [w, h] = studySizes[product?.id] ?? [product?.seats === 2 ? 100 : 140, product?.seats === 2 ? 55 : 80];
+  return [
+    { kind: 'studytable', count: state.quantities[state.studyMode], w, h },
+    { kind: 'studychair', count: 8, w: 43, h: 43 },
+  ];
+}
+
+function plannerItems() {
+  const room = state.view;
+  if (!state.planner.rooms[room]) {
+    state.planner.rooms[room] = generateFurniture(room, matchFurniture(room), state.planner.mat).items;
+  }
+  return state.planner.rooms[room];
+}
+
+function svgLabel(text, x, y, size, css = '') {
+  return `<text x="${x}" y="${y}" class="${css}" font-size="${size}" text-anchor="middle" dominant-baseline="central">${esc(text)}</text>`;
+}
+
+function doorPath(door, radius = door.r) {
+  const { x, y, dx, dy } = door;
+  return `M ${x} ${y} L ${x + radius * dx} ${y} A ${radius} ${radius} 0 0 ${dx === dy ? 1 : 0} ${x} ${y + radius * dy} Z`;
+}
+
+function tileSvg(mat) {
+  if (!mat.visible) return '';
+  const { cells } = matPlan(mat);
+  const purchased = purchaseQuantity(mat);
+  return cells.map(({ x, y, w, h, whole }, index) =>
+    `<rect class="floor-tile ${index >= purchased ? 'tile-missing' : whole ? 'tile-whole' : 'tile-cut'}"
+       x="${x}" y="${y}" width="${w}" height="${h}"/>`).join('');
+}
+
+function fixtureSvg(fixture, factor) {
+  const { x, y, w, h, text, type, vertical } = fixture;
+  const cx = x + w / 2 + (type === 'window' && vertical ? 17 : 0);
+  const cy = y + h / 2 + (type === 'window' && !vertical ? 11 : type === 'board' ? -11 : 0);
+  return `<rect class="fixture ${type}" x="${x}" y="${y}" width="${w}" height="${h}" />
+    <g ${vertical ? `transform="rotate(-90 ${cx} ${cy})"` : ''}>
+      ${svgLabel(text, cx, cy, 21 * factor, 'fixture-label')}
+    </g>`;
+}
+
+function dimensionsSvg(room) {
+  const { width, depth } = floorPlans[room];
+  const factor = room === 'library' ? 1 : .62;
+  const gap = 21 * factor;
+  const lower = depth + gap + 5 * factor;
+  const usable = room === 'library' ? 480 : 410;
+  return `<path class="measure" d="M 0 ${lower - 7} v 14 M 0 ${lower} H ${width} M ${width} ${lower - 7} v 14
+                                     M -${gap + 4} 0 h 8 M -${gap} 0 V ${usable} M -${gap + 4} ${usable} h 8"/>
+    <g>${svgLabel(`${width / 100} m`, width / 2, lower + gap, 23 * factor, 'measure-label')}</g>
+    <g transform="rotate(-90 ${-gap * 2} ${usable / 2})">${svgLabel(`${usable / 100} m`, -gap * 2, usable / 2, 22 * factor, 'measure-label')}</g>`;
+}
+
+function furnitureSvg(item, room, allItems, mat) {
+  const type = furnitureTypes[item.kind];
+  const selected = selectedFurniture[room] === item.id;
+  const invalid = !furnitureFits(room, item, allItems, mat);
+  const font = room === 'library' ? 15 : 11;
+  const width = Math.min(item.w, item.h);
+  const accessible = `${type.label}, ${centimetres(item.w)} × ${centimetres(item.h)}, 왼쪽 ${item.x} cm, 위쪽 ${item.y} cm`;
+  return `<g class="placed-item ${selected ? 'is-current' : ''} ${invalid ? 'collision' : ''}"
+    data-furniture="${esc(item.id)}" transform="translate(${item.x} ${item.y})"
+    tabindex="0" role="button" aria-pressed="${selected}" aria-label="${accessible}">
+    <title>${accessible}</title>
+    <rect width="${item.w}" height="${item.h}" rx="${type.round ? width * .35 : 5}" fill="${type.color}"/>
+    ${item.kind === 'shoe' || (item.w >= 31 && item.h >= 30) ? svgLabel(type.short, item.w / 2, item.h / 2, Math.min(font, item.w / (type.short.length + .18))) : ''}
+    </g>`;
+}
+
+function floorSvg(room) {
+  const floor = floorPlans[room];
+  const mat = state.planner.mat;
+  const items = plannerItems();
+  const factor = room === 'library' ? 1 : .62;
+  const margin = 70 * factor;
+  const doors = roomDoors(room, mat);
+  const cutout = doorMatCutout(room, doors);
+  const cutoutRect = cutout ? `x="${cutout.x}" y="${cutout.y}" width="${cutout.w}" height="${cutout.h}"` : '';
+  const hinge = doors[0];
+  const opening = room === 'library'
+    ? `M ${hinge.x} 0 H ${doors[1].x}` : `M ${hinge.x} ${floor.depth} h ${hinge.leaf}`;
+  const isLibrary = room === 'library';
+  return `<svg id="floor-svg" class="floor-svg" viewBox="${-margin} ${-margin * .46} ${floor.width + margin * 1.4} ${floor.depth + margin * 1.43}"
+      aria-label="${views[room]} 평면도" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="floor-grid-pattern" width="${isLibrary ? 50 : 25}" height="${isLibrary ? 50 : 25}" patternUnits="userSpaceOnUse">
+          <path d="M 0 0 H ${isLibrary ? 50 : 25} M 0 0 V ${isLibrary ? 50 : 25}" fill="none" stroke="#e1e6da" stroke-width="1"/>
+        </pattern>
+        <pattern id="swing-hatch" width="${isLibrary ? 11 : 7}" height="${isLibrary ? 11 : 7}" patternUnits="userSpaceOnUse" patternTransform="rotate(42)">
+          <rect width="100%" height="100%" fill="#faece9"/>
+          <path d="M0 0 V12" stroke="#ebc0b7" stroke-width="2"/>
+        </pattern>
+        <mask id="tile-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${floor.width}" height="${floor.depth}">
+          <rect width="${floor.width}" height="${floor.depth}" fill="white"/>
+          ${floor.fixed.map((f) => `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" fill="black"/>`).join('')}
+          ${cutout ? `<rect ${cutoutRect} fill="black" data-door-mat-cutout/>` : ''}
+        </mask>
+      </defs>
+      <rect class="floor-background" width="${floor.width}" height="${floor.depth}"/>
+      <rect fill="url(#floor-grid-pattern)" width="${floor.width}" height="${floor.depth}"/>
+      <g id="mat-tiles" mask="url(#tile-mask)">${isLibrary ? tileSvg(mat) : ''}</g>
+      ${cutout ? `<rect id="shoe-zone" class="bare-entry-floor" ${cutoutRect}/>` : ''}
+      <g id="floor-doors">
+        ${cutout ? '' : doors.map((door) => `<path class="swing-limit" d="${doorPath(door)}"/>`).join('')}
+        ${doors.map((door) => `<path class="door-line" d="${doorPath(door, door.leaf)}"/>`).join('')}
+      </g>
+      ${cutout ? svgLabel('신발 벗는 곳', cutout.x + cutout.w / 2, cutout.y + cutout.h * .74,
+    Math.min(18, cutout.w / 10), 'shoe-zone-label') : ''}
+      ${floor.fixed.map((fixture) => fixtureSvg(fixture, factor)).join('')}
+      <rect class="room-walls" width="${floor.width}" height="${floor.depth}"/>
+      <path class="door-opening" d="${opening}"/>
+      ${fixtureSvg({ ...floor.window, type: 'window' }, factor).replace('fixture-label', 'window-label')}
+      ${floor.board ? fixtureSvg({ ...floor.board, type: 'board' }, factor).replace('fixture-label', 'board-label') : ''}
+      ${svgLabel(isLibrary ? '양개문' : '출입문', isLibrary ? libraryDoorCenter : hinge.x + hinge.leaf / 2, isLibrary ? -15 : floor.depth - 12, 21 * factor, 'door-label')}
+      ${dimensionsSvg(room)}
+      <g id="furniture-layer">${items.map((item) => furnitureSvg(item, room, items, mat)).join('')}</g>
+    </svg>`;
+}
+
+function numberField(id, label, value, min, max, unit, placeholder = '') {
+  return `<label class="plan-field" for="${id}"><span>${label}</span><div>
+    <input id="${id}" type="number" min="${min}" max="${max}" step="1" inputmode="numeric" value="${value ?? ''}" placeholder="${esc(placeholder)}"${id.startsWith('furniture-') ? ' required' : ''}>
+    <small aria-hidden="true">${unit}</small></div></label>`;
+}
+
+function matSummary(mat) {
+  const plan = matPlan(mat);
+  const buy = purchaseQuantity(mat);
+  const material = mat.price === null ? '단가 입력' : money(mat.price * buy);
+  const sum = mat.price === null ? '자재비 미산정' : money(buy * mat.price + mat.installation);
+  let coverage = `${plan.full}장 온장 · ${plan.count - plan.full}장 재단`;
+  if (mat.mode === 'whole') coverage = `온장 면적 ${areaText(plan.covered)} · 남는 바닥 ${areaText(plan.area - plan.covered)}`;
+  return `<div class="mat-stats">
+    <div><span>시공 대상 면적</span><strong>${areaText(plan.area)}</strong></div>
+    <div><span>${mat.mode === 'cut' ? '계산 수량' : '온장 배치 수량'}</span><strong id="mat-count">${plan.count}장</strong></div>
+  </div><p class="plan-note">${coverage} · ${plan.w} × ${plan.h} cm 방향
+  ${buy < plan.count ? `<span class="plan-warning"> · ${plan.count - buy}장 부족</span>` : ''}</p>
+  <dl class="mat-cost"><div><dt>매트 자재비</dt><dd>${material}</dd></div>
+    <div><dt>시공비</dt><dd>${money(mat.installation)}</dd></div>
+    <div><dt>매트 총 견적</dt><dd id="mat-total">${sum}</dd></div></dl>`;
+}
+
+function matControls() {
+  const mat = state.planner.mat;
+  const vendor = state.products.find((product) => product.id === matVendorId);
+  return `<section class="plan-card mat-card" aria-labelledby="mat-title">
+    <div class="plan-card-title"><div><h3 id="mat-title">매트 수량·비용</h3><p>양개문 앞 사각형과 고정 시설을 빼고 계산합니다.</p></div></div>
+    ${vendor ? `<button type="button" class="secondary plan-vendor" data-plan-action="vendor">${icon('tag')}소리안나 견적 조건 불러오기</button>
+      ${mat.vendor === vendor.id ? `<p class="plan-note"><a href="${esc(webUrl(vendor.url))}" target="_blank" rel="noopener noreferrer">소리안나 20T 판매 페이지 ↗</a> · 시공비 300,000원은 제공 견적</p>` : ''}` : ''}
+    <div class="plan-fields">
+      ${numberField('mat-width', '매트 가로', mat.width, 10, 3000, 'cm')}
+      ${numberField('mat-depth', '매트 세로', mat.depth, 10, 3000, 'cm')}
+      <label class="plan-field plan-full">시공 방식
+        <select id="mat-mode"><option value="cut" ${mat.mode === 'cut' ? 'selected' : ''}>재단 시공 · 바닥 전체</option>
+        <option value="whole" ${mat.mode === 'whole' ? 'selected' : ''}>온장 배치 · 잘라 쓰지 않음</option></select>
+      </label>
+      ${numberField('mat-price', '장당 가격', mat.price, 0, 1_000_000_000, '원')}
+      ${numberField('mat-installation', '시공비 (1회)', mat.installation, 0, 1_000_000_000, '원')}
+      ${numberField('mat-purchase', '구매 장수', mat.purchase, 0, 9999, '장', '자동 산정')}
+      <button type="button" class="secondary plan-reset" data-plan-action="auto-quantity">자동 장수 적용</button>
+    </div>
+    <details class="door-settings"><summary>문 폭·여유 폭 수정</summary><div class="plan-fields">
+      ${numberField('mat-door', '문 한 짝 폭', mat.door, 40, 150, 'cm')}
+      ${numberField('mat-buffer', '문 여유', mat.buffer, 0, 30, 'cm')}
+      </div></details>
+    <div id="mat-summary" aria-live="polite">${matSummary(mat)}</div>
+    <div class="mat-actions"><button class="${mat.active ? 'secondary' : 'primary'}" type="button" data-plan-action="apply-quote">${mat.active ? '상품 견적으로 전환' : '구매 견적에 반영'}</button>
+      <span id="mat-quote-state">${mat.active ? '구매 견적에 반영 중' : ''}</span></div>
+    <p class="plan-note">재단 시 격자 한 칸당 한 장을 계산합니다. 자투리 재사용과 추가 예비분은 계산에서 제외합니다.</p>
+  </section>`;
+}
+
+function furnitureInspector(room) {
+  const item = plannerItems().find((furniture) => furniture.id === selectedFurniture[room]);
+  if (!item) return '<p class="plan-note">배치 화면에서 가구를 선택해 치수를 수정하거나 회전할 수 있습니다.</p>';
+  const { label } = furnitureTypes[item.kind];
+  const conflict = furnitureFits(room, item, plannerItems(), state.planner.mat) ? '' : '<p class="plan-warning plan-note">이 가구가 문 또는 다른 가구와 간섭합니다. 위치를 조정하세요.</p>';
+  return `<div class="furniture-inspector">
+    <div class="inspector-title"><strong>${label}</strong><span>왼쪽 ${item.x} cm · 위쪽 ${item.y} cm</span></div>
+    <form id="furniture-size" class="inspector-form">
+      ${numberField('furniture-width', '가로', item.w, 15, 300, 'cm')}
+      ${numberField('furniture-depth', '세로', item.h, 15, 300, 'cm')}
+      <button type="submit" class="secondary plan-reset">치수 적용</button>
+    </form>
+    <div class="furniture-actions">
+      <button class="secondary" type="button" data-plan-action="rotate">90° 회전</button>
+      <button class="text-button danger" type="button" data-plan-action="remove-furniture">가구 제거</button>
+    </div>${conflict}</div>`;
+}
+
+function furnitureCount(room) {
+  const expected = matchFurniture(room).reduce((sum, { count }) => sum + count, 0);
+  return `${plannerItems().length}개 배치됨 · 견적 기준 ${expected}개`;
+}
+
+function layoutPanel(scene = false) {
+  const room = state.view;
+  const plan = floorPlans[room];
+  const isLibrary = room === 'library';
+  const options = matchFurniture(room);
+  const photo = state.planner.photos[room];
+  const title = scene ? '3D 가구 배치' : '평면도와 가구 배치';
+  return `<section class="plan-page ${scene ? 'plan-page-3d' : ''}" aria-label="${views[room]} ${title}">
+    <div class="plan-heading"><div><h2>${views[room]} ${title}</h2>
+      <p>${plan.size}${isLibrary ? ' · 고정 책장 깊이 0.4 m' : ' · 기존 의자 8석 활용'}</p></div>
+      <div class="plan-heading-actions">
+        ${scene ? `<button class="secondary" type="button" data-plan-action="room-photos">${icon('image')}현장 사진</button>`
+    : `<button class="secondary" type="button" data-plan-action="photo">${icon('image')}${photo ? '원본 사진 보기' : '원본 사진 첨부'}</button>`}
+        <button class="primary" type="button" data-plan-action="designs">${icon('archive')}배치안 저장·불러오기</button>
+      </div></div>
+    <div class="plan-columns ${isLibrary ? '' : 'plan-study'}">
+      <div class="plan-left">
+        <section class="plan-card drawing-card" aria-label="가구를 움직일 수 있는 평면도">
+          <div class="drawing-top"><div><h3>${scene ? '3D 편집' : '배치도'}</h3><p>${scene
+    ? '평면도와 가구 위치를 공유합니다.' : '가구를 끌어서 이동하세요. 방향키로도 이동할 수 있습니다.'}</p></div>
+            <button type="button" class="primary" data-plan-action="auto-furniture">${icon('desk')}자동 배치</button></div>
+          ${scene ? sceneMarkup(room) : `<div class="drawing-surface" id="drawing-surface">${floorSvg(room)}</div>`}
+          <div class="plan-legend">
+            ${isLibrary ? '<span><i class="legend-bare-entry"></i>신발 벗는 곳 · 매트 없음</span>' : '<span><i class="legend-door"></i>문 간섭 구역</span>'}<span><i class="legend-fixed"></i>고정 시설</span>
+            ${isLibrary ? '<span><i class="legend-mat"></i>매트</span><span><i class="legend-cut"></i>재단</span><label class="mat-visibility"><input type="checkbox" id="mat-visible" ' +
+            (state.planner.mat.visible ? 'checked' : '') + '>매트 표시</label>' : ''}
+          </div>
+          ${isLibrary ? '<p class="plan-note">양개문 앞 사각형 맨바닥에서 신발을 벗고, 옆 신발장에 넣은 뒤 매트 구역으로 들어갑니다.</p>' : ''}
+          <p class="plan-note drawing-note">${scene
+    ? '바닥은 평면도 치수를 사용하고, 높이와 마감은 현장 사진을 참고해 근사했습니다.'
+    : '표기된 방 치수에서 축척을 잡았습니다. 표기 없는 기둥 폭·문 위치 및 일부 가구 치수는 추정값입니다.'}</p>
+        </section>
+        <section class="plan-card furniture-card" aria-label="가구 배치 도구">
+          <div class="plan-card-title"><div><h3>가구</h3><p id="furniture-count">${furnitureCount(room)}</p></div></div>
+          <div class="furniture-tools">
+            <select id="add-furniture-kind" aria-label="추가할 가구">${options.map(({ kind }) =>
+    `<option value="${kind}">${furnitureTypes[kind].label}</option>`).join('')}</select>
+            <button class="secondary" type="button" data-plan-action="add-furniture">${icon('plus')}가구 추가</button>
+          </div>
+          ${isLibrary ? `<div><button class="secondary" type="button" data-plan-action="shoe-entry">${icon('desk')}신발장 입구로 이동</button></div>` : ''}
+          <div id="furniture-inspector">${furnitureInspector(room)}</div>
+        </section>
+      </div>
+      ${isLibrary ? matControls() : ''}
+    </div>
+  </section>`;
+}
+
+function redrawFloor({ inspector = true } = {}) {
+  const room = state.view;
+  const drawing = byId('drawing-surface');
+  if (drawing) drawing.innerHTML = floorSvg(room);
+  else refreshRoomScene();
+  if (inspector && byId('furniture-inspector')) byId('furniture-inspector').innerHTML = furnitureInspector(room);
+  if (byId('furniture-count')) byId('furniture-count').textContent = furnitureCount(room);
+}
+
+function saveMatField(input) {
+  const mat = state.planner.mat;
+  const key = input.id.slice(4);
+  if (!Object.hasOwn(mat, key)) return;
+  if (input.type === 'checkbox') mat[key] = input.checked;
+  else if (input.tagName === 'SELECT') mat[key] = input.value;
+  else if (input.value === '' && (key === 'price' || key === 'purchase')) mat[key] = null;
+  else {
+    if (input.value === '' || !input.validity.valid) return;
+    mat[key] = Number(input.value);
+  }
+  byId('mat-summary').innerHTML = matSummary(mat);
+  if (!['price', 'installation'].includes(key)) redrawFloor();
+  metrics();
+  save();
+}
+
+function selectedItem() {
+  return plannerItems().find((item) => item.id === selectedFurniture[state.view]);
+}
+
+function replaceFurniture(item, next, refocus = false) {
+  if (!furnitureFits(state.view, next, plannerItems(), state.planner.mat)) {
+    notify('벽, 문 개폐 범위, 고정 시설 또는 다른 가구와 겹칩니다.');
+    return false;
+  }
+  Object.assign(item, next);
+  save();
+  redrawFloor();
+  if (refocus) furnitureNode(item.id)?.focus({ preventScroll: true });
+  return true;
+}
+
+function furnitureNode(id) {
+  return byId('furniture-layer')?.querySelector(`[data-furniture="${CSS.escape(id)}"]`);
+}
+
+function floorCoordinates(event, svg) {
+  const point = new DOMPoint(event.clientX, event.clientY);
+  return point.matrixTransform(svg.getScreenCTM().inverse());
+}
+
+function startFurnitureDrag(event) {
+  const node = event.target.closest('[data-furniture]');
+  if (!node || event.button !== 0 || furnitureDrag) return;
+  const room = state.view;
+  const items = plannerItems();
+  const item = items.find((candidate) => candidate.id === node.dataset.furniture);
+  if (!item) return;
+  const svg = node.ownerSVGElement;
+  const point = floorCoordinates(event, svg);
+  selectedFurniture[room] = item.id;
+  svg.querySelector('.placed-item.is-current')?.classList.remove('is-current');
+  svg.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+  node.classList.add('is-current');
+  node.setAttribute('aria-pressed', 'true');
+  byId('furniture-inspector').innerHTML = furnitureInspector(room);
+  svg.setPointerCapture(event.pointerId);
+  furnitureDrag = { room, item, node, svg, pointer: event.pointerId, relX: point.x - item.x, relY: point.y - item.y };
+}
+
+function moveFurnitureDrag(event) {
+  const drag = furnitureDrag;
+  if (!drag || drag.pointer !== event.pointerId) return;
+  const { room, item, node, svg, relX, relY } = drag;
+  const { x, y } = floorCoordinates(event, svg);
+  const next = { ...item, x: Math.round(x - relX), y: Math.round(y - relY) };
+  drag.next = next;
+  node.setAttribute('transform', `translate(${next.x} ${next.y})`);
+  node.classList.toggle('collision', !furnitureFits(room, next, plannerItems(), state.planner.mat));
+}
+
+function stopFurnitureDrag(event) {
+  const drag = furnitureDrag;
+  if (!drag || drag.pointer !== event.pointerId) return;
+  furnitureDrag = null;
+  if (event.type !== 'pointercancel' && drag.next && replaceFurniture(drag.item, drag.next)) return;
+  redrawFloor();
+}
+
+function showPlanPhoto() {
+  photoRoom = state.view;
+  const data = state.planner.photos[photoRoom];
+  const preview = byId('plan-photo-preview');
+  if (data) preview.src = data;
+  else preview.removeAttribute('src');
+  preview.hidden = !data;
+  byId('plan-photo-title').textContent = `${views[photoRoom]} 원본 평면도`;
+  byId('plan-photo-caption').textContent = data ?
+    '배치도와 비교할 수 있는 첨부 사진입니다.' : '도면 파일을 첨부하면 이 공간의 원본 사진으로 저장됩니다.';
+  byId('plan-photo-dialog').showModal();
+}
+
+async function roomPhotoData(file, maxSize, quality, maxEncodedSize) {
+  if (file.size > 25_000_000 || !/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error();
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const photo = canvas.toDataURL('image/webp', quality);
+    if (photo.length > maxEncodedSize) throw new Error();
+    return photo;
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function attachPlanPhoto(event) {
+  const file = event.target.files[0];
+  const room = photoRoom;
+  if (!file) return;
+  try {
+    const photo = await roomPhotoData(file, 1800, .85, 1_500_000);
+    state.planner.photos[room] = photo;
+    save();
+    if (room === photoRoom && byId('plan-photo-dialog').open) {
+      byId('plan-photo-preview').src = photo;
+      byId('plan-photo-preview').hidden = false;
+      byId('plan-photo-caption').textContent = '배치도와 비교할 수 있는 첨부 사진입니다.';
+    }
+    render();
+    notify('평면도 사진을 저장했습니다.');
+  } catch {
+    notify('25MB 이하의 JPG, PNG 또는 WebP 사진을 선택해 주세요.');
+  } finally {
+    event.target.value = '';
+  }
+}
+
+function renderRoomPhotos() {
+  const photos = state.planner.roomPhotos[roomGallery];
+  const gallery = byId('room-photo-gallery');
+  roomPhotoIndex = Math.max(0, Math.min(roomPhotoIndex, photos.length - 1));
+  const photo = photos[roomPhotoIndex];
+  if (!photo) {
+    gallery.innerHTML = '<p class="empty">사진 파일을 첨부하거나 복사한 사진을 Ctrl+V 또는 ⌘+V로 붙여넣으세요.</p>';
+    return;
+  }
+  gallery.innerHTML = `<figure class="room-photo-main">
+    <img src="${esc(photo.image)}" alt="${esc(photo.name)}">
+    <figcaption><span>${esc(photo.name)}</span><button type="button" class="text-button danger" data-photo-delete>사진 삭제</button></figcaption>
+    </figure><div class="room-photo-thumbs" aria-label="첨부한 현장 사진">
+    ${photos.map((entry, index) => `<button type="button" data-photo-index="${index}" aria-label="${esc(entry.name)} 보기" aria-pressed="${index === roomPhotoIndex}">
+      <img src="${esc(entry.image)}" alt=""></button>`).join('')}</div>`;
+}
+
+function showRoomPhotos() {
+  roomGallery = state.view;
+  roomPhotoIndex = 0;
+  byId('room-photos-title').textContent = `${views[roomGallery]} 현장 사진`;
+  byId('room-photo-reference').textContent = `3D 모델 반영 요소 · ${roomPhotoDescriptions[roomGallery]}`;
+  byId('room-photo-status').hidden = true;
+  renderRoomPhotos();
+  byId('room-photos-dialog').showModal();
+}
+
+function setRoomPhotos(room, photos) {
+  const previous = state.planner.roomPhotos[room];
+  state.planner.roomPhotos[room] = photos;
+  if (save()) return true;
+  state.planner.roomPhotos[room] = previous;
+  return false;
+}
+
+async function attachRoomPhotos(files) {
+  const room = roomGallery;
+  if (!files.length) return;
+  const status = byId('room-photo-status');
+  status.textContent = '사진 처리 중…';
+  status.hidden = false;
+  const results = await Promise.allSettled(files.map(async (file) => ({
+    name: file.name.slice(0, 160),
+    image: await roomPhotoData(file, 1400, .79, 750_000),
+  })));
+  const additions = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+  const previous = state.planner.roomPhotos[room];
+  const saved = additions.length > 0 && setRoomPhotos(room, [...previous, ...additions]);
+  if (room === roomGallery && byId('room-photos-dialog').open) {
+    if (saved) {
+      roomPhotoIndex = previous.length;
+      renderRoomPhotos();
+    }
+    status.textContent = !additions.length ? '25MB 이하의 JPG, PNG 또는 WebP 파일을 선택해 주세요.'
+      : saved ? `사진 ${additions.length}장을 저장했습니다.${additions.length < files.length ? ' 일부 파일은 열 수 없었습니다.' : ''}`
+        : '브라우저 저장 공간이 부족합니다.';
+  }
+}
+
+function runPlanAction(action) {
+  const room = state.view;
+  const mat = state.planner.mat;
+  const items = plannerItems();
+  switch (action) {
+    case 'designs':
+      openDesigns(room);
+      break;
+    case 'photo':
+      showPlanPhoto();
+      break;
+    case 'room-photos':
+      showRoomPhotos();
+      break;
+    case 'auto-furniture': {
+      const result = generateFurniture(room, matchFurniture(room), mat);
+      if (!result.items.length && !result.unplaced && !items.length) return;
+      if (items.length && !confirm('현재 가구 배치를 구매 견적 수량으로 다시 배치할까요?')) return;
+      state.planner.rooms[room] = result.items;
+      selectedFurniture[room] = '';
+      save();
+      redrawFloor();
+      notify(result.unplaced ? `${result.items.length}개 배치 · ${result.unplaced}개 배치 공간 부족` : '가구를 자동 배치했습니다.');
+      break;
+    }
+    case 'add-furniture': {
+      const kind = byId('add-furniture-kind').value;
+      const type = matchFurniture(room).find((option) => option.kind === kind);
+      const { width, depth } = floorPlans[room];
+      const draft = { id: crypto.randomUUID(), kind, w: type.w, h: type.h, rotation: 0 };
+      const next = room === 'library' && kind === 'shoe' ? libraryShoePosition(draft, items, mat)
+        : bestPosition(room, draft, items, mat, [width / 2, depth / 2], false);
+      if (!next || items.length >= 120) {
+        notify('이 가구가 들어갈 빈 공간이 없습니다.');
+        return;
+      }
+      items.push(next);
+      selectedFurniture[room] = next.id;
+      save();
+      redrawFloor();
+      break;
+    }
+    case 'shoe-entry': {
+      const selected = selectedItem();
+      const cabinet = selected?.kind === 'shoe' ? selected : items.find((item) => item.kind === 'shoe');
+      if (!cabinet) {
+        notify('배치도에 신발장을 먼저 추가하세요.');
+        break;
+      }
+      const next = libraryShoePosition(cabinet, items, mat);
+      if (!next) {
+        notify('입구에 이 신발장을 둘 공간이 부족합니다.');
+        break;
+      }
+      selectedFurniture[room] = cabinet.id;
+      if (replaceFurniture(cabinet, next)) notify('신발장을 입구 쪽으로 옮겼습니다.');
+      break;
+    }
+    case 'rotate': {
+      const item = selectedItem();
+      if (item) replaceFurniture(item, { ...item, x: Math.round(item.x + (item.w - item.h) / 2),
+        y: Math.round(item.y + (item.h - item.w) / 2), w: item.h, h: item.w, rotation: ((item.rotation ?? 0) + 90) % 360 });
+      break;
+    }
+    case 'remove-furniture': {
+      const item = selectedItem();
+      if (!item) return;
+      state.planner.rooms[room] = items.filter((furniture) => furniture.id !== item.id);
+      selectedFurniture[room] = '';
+      save();
+      redrawFloor();
+      break;
+    }
+    case 'vendor': {
+      const product = state.products.find((candidate) => candidate.id === matVendorId);
+      if (!product) return;
+      useMatVendor(product);
+      save();
+      render();
+      notify('소리안나 판매가와 시공비를 입력했습니다.');
+      break;
+    }
+    case 'auto-quantity':
+      mat.purchase = null;
+      byId('mat-purchase').value = '';
+      saveMatField(byId('mat-purchase'));
+      break;
+    case 'apply-quote':
+      mat.active = !mat.active;
+      save();
+      render();
+      notify(mat.active ? '매트 비용을 구매 견적에 반영했습니다.' : '상품 단가와 수량 기준으로 전환했습니다.');
+      break;
+  }
+}
+
+const designDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul' });
+
+function designStatus(message = '', error = false) {
+  const status = byId('design-status');
+  status.textContent = message;
+  status.hidden = !message;
+  status.classList.toggle('error', error);
+}
+
+function renderDesigns(room) {
+  const designs = state.planner.designs[room];
+  byId('design-list').innerHTML = designs.length ? designs.map((design) => {
+    const name = esc(design.name);
+    const timestamp = design.savedAt ? designDate.format(new Date(design.savedAt)) : '';
+    const specifications = design.mat ? ` · 매트 ${design.mat.width} × ${design.mat.depth} cm` : '';
+    return `<article class="saved-design"><div><strong>${name}</strong>
+      <p>가구 ${design.items.length}개${specifications}${timestamp ? ` · ${esc(timestamp)}` : ''}</p></div>
+      <div class="saved-design-actions">
+        <button type="button" class="secondary" data-design-load="${esc(design.id)}" aria-label="${name} 불러오기">불러오기</button>
+        <button type="button" class="text-button danger" data-design-delete="${esc(design.id)}" aria-label="${name} 삭제">삭제</button>
+      </div></article>`;
+  }).join('') : '<p class="subtle">이 공간에 저장된 배치안이 없습니다.</p>';
+}
+
+function openDesigns(room) {
+  byId('design-caption').textContent = room === 'library'
+    ? '작은도서관의 가구 배치와 매트 설정을 함께 저장합니다.'
+    : '스터디룸의 가구 위치와 크기를 함께 저장합니다.';
+  byId('design-form').reset();
+  designStatus();
+  renderDesigns(room);
+  byId('design-dialog').showModal();
+  byId('design-name').focus();
+}
+
+function captureDesign(room) {
+  return {
+    items: structuredClone(plannerItems()),
+    ...(room === 'library' ? { mat: designMatSettings(state.planner.mat) } : {}),
+  };
+}
+
+function updateDesignList(room, designs) {
+  const previous = state.planner.designs[room];
+  state.planner.designs[room] = designs;
+  if (!save()) {
+    state.planner.designs[room] = previous;
+    designStatus('브라우저 저장 공간이 부족합니다.', true);
+    return false;
+  }
+  renderDesigns(room);
+  return true;
+}
+
+function saveDesign(event) {
+  event.preventDefault();
+  const room = state.view;
+  const input = byId('design-name');
+  const name = input.value.trim();
+  if (!name) {
+    designStatus('배치안 이름을 입력해 주세요.', true);
+    input.focus();
+    return;
+  }
+  const designs = state.planner.designs[room];
+  const previous = designs.find((design) => design.name === name);
+  if (previous && !confirm(`‘${name}’ 배치안을 현재 배치로 업데이트할까요?`)) return;
+  const entry = { id: previous?.id ?? crypto.randomUUID(), name, savedAt: new Date().toISOString(), ...captureDesign(room) };
+  if (updateDesignList(room, [entry, ...designs.filter((design) => design !== previous)])) {
+    designStatus(`‘${name}’ 배치안을 저장했습니다.`);
+    input.value = '';
+  }
+}
+
+function sameDesign(a, b) {
+  return a.items.length === b.items.length &&
+    a.items.every((item, i) => Object.keys(item).every((key) => item[key] === b.items[i][key])) &&
+    Object.keys(a.mat ?? {}).every((key) => a.mat[key] === b.mat?.[key]);
+}
+
+function loadDesign(room, design) {
+  const current = captureDesign(room);
+  if (!sameDesign(current, design) && !state.planner.designs[room].some((entry) => sameDesign(current, entry)) &&
+      !confirm('이름을 붙여 저장하지 않은 작업 중 배치가 있습니다. 저장한 배치안으로 바꿀까요?')) return;
+  const before = { items: state.planner.rooms[room], mat: state.planner.mat };
+  state.planner.rooms[room] = structuredClone(design.items);
+  if (design.mat) state.planner.mat = { ...design.mat, active: before.mat.active };
+  if (!save()) {
+    state.planner.rooms[room] = before.items;
+    state.planner.mat = before.mat;
+    designStatus('브라우저 저장 공간이 부족해 배치안을 불러오지 못했습니다.', true);
+    return;
+  }
+  selectedFurniture[room] = '';
+  byId('design-dialog').close();
+  render();
+  byId('workspace').querySelector('[data-plan-action="designs"]')?.focus({ preventScroll: true });
+  notify(`‘${design.name}’ 배치안을 불러왔습니다.`);
+}
+
+function bindPlanner() {
+  const workspace = byId('workspace');
+  workspace.addEventListener('click', (event) => {
+    const action = event.target.closest('[data-plan-action]')?.dataset.planAction;
+    if (action) runPlanAction(action);
+  });
+  workspace.addEventListener('pointerdown', startFurnitureDrag);
+  workspace.addEventListener('pointermove', moveFurnitureDrag);
+  workspace.addEventListener('pointerup', stopFurnitureDrag);
+  workspace.addEventListener('pointercancel', stopFurnitureDrag);
+  workspace.addEventListener('input', (event) => {
+    if (event.target.id.startsWith('mat-')) saveMatField(event.target);
+  });
+  workspace.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!input.id.startsWith('mat-') || input.type !== 'number') return;
+    const mat = state.planner.mat;
+    const key = input.id.slice(4);
+    if (Object.hasOwn(mat, key)) input.value = mat[key] ?? '';
+  });
+  workspace.addEventListener('submit', (event) => {
+    if (event.target.id !== 'furniture-size') return;
+    event.preventDefault();
+    const item = selectedItem();
+    if (!item) return;
+    replaceFurniture(item, { ...item, w: Number(byId('furniture-width').value), h: Number(byId('furniture-depth').value) });
+  });
+  workspace.addEventListener('keydown', (event) => {
+    const node = event.target.closest('[data-furniture]');
+    if (!node) return;
+    const item = plannerItems().find((candidate) => candidate.id === node.dataset.furniture);
+    if (!item) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      selectedFurniture[state.view] = item.id;
+      redrawFloor();
+      furnitureNode(item.id)?.focus({ preventScroll: true });
+    }
+    const movement = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!movement) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 20 : 5;
+    selectedFurniture[state.view] = item.id;
+    replaceFurniture(item, { ...item, x: item.x + movement[0] * step, y: item.y + movement[1] * step }, true);
+  });
+  byId('plan-photo-input').addEventListener('change', attachPlanPhoto);
+  byId('room-photos-input').addEventListener('change', (event) => {
+    attachRoomPhotos(Array.from(event.target.files));
+    event.target.value = '';
+  });
+  byId('room-photos-dialog').addEventListener('paste', (event) => {
+    const images = clipboardImages(event.clipboardData);
+    if (!images.length) return;
+    event.preventDefault();
+    attachRoomPhotos(images);
+  });
+  byId('room-photo-gallery').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.dataset.photoIndex !== undefined) {
+      roomPhotoIndex = Number(button.dataset.photoIndex);
+      renderRoomPhotos();
+      byId('room-photo-gallery').querySelector(`[data-photo-index="${roomPhotoIndex}"]`)?.focus();
+    } else if (button.hasAttribute('data-photo-delete') && confirm('이 공간에서 선택한 사진을 삭제할까요?')) {
+      const photos = state.planner.roomPhotos[roomGallery].filter((_, index) => index !== roomPhotoIndex);
+      if (setRoomPhotos(roomGallery, photos)) {
+        renderRoomPhotos();
+        byId('room-photo-status').hidden = true;
+      }
+    }
+  });
+  byId('design-form').addEventListener('submit', saveDesign);
+  byId('design-list').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const room = state.view;
+    const designs = state.planner.designs[room];
+    const design = designs.find((entry) => entry.id === (button.dataset.designLoad ?? button.dataset.designDelete));
+    if (!design) return;
+    if (button.dataset.designLoad) loadDesign(room, design);
+    if (button.dataset.designDelete && confirm(`‘${design.name}’ 배치안을 삭제할까요?`) &&
+      updateDesignList(room, designs.filter((entry) => entry !== design))) {
+      designStatus(`‘${design.name}’ 배치안을 삭제했습니다.`);
+      byId('design-name').focus();
+    }
+  });
+}

@@ -1,0 +1,44 @@
+.scene-view .main-content { padding-top: 16px; }
+.scene-view .metrics { margin-bottom: 13px; }
+.scene-view .metrics .metric { align-items: center; min-height: 65px; padding-block: 8px; }
+.scene-view .metrics .metric-value { font-size: clamp(16px, 2.05vw, 25px); }
+.scene-view .metrics .metric-caption { display: none; }
+.scene-editor { min-width: 0; }
+.scene-toolbar, .scene-bottom { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; }
+.scene-toolbar { padding: 8px 0; border-top: 1px solid var(--line); }
+.scene-view-label { display: flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; font-size: 11px; font-weight: 750; }
+.scene-view-label select { width: auto; min-width: 112px; max-width: 210px; }
+.scene-camera-tools { display: flex; gap: 4px; }
+.scene-camera-tools button { min-height: 29px; padding: 0 7px; font-size: 11px; }
+.scene-camera-tools .scene-control { min-width: 29px; font-size: 16px; }
+.scene-camera-tools svg { width: 14px; height: 14px; }
+.scene-surface { position: relative; height: clamp(360px, 53vh, 580px); overflow: hidden; isolation: isolate;
+  border: 1px solid #dde5dd; border-radius: 9px;
+  background: radial-gradient(ellipse at 43% 28%, #f8faf4 0, #e7ede5 60%, #dce6df 100%); }
+.scene-surface canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.scene-surface canvas.scene-is-moving { cursor: grabbing; }
+.scene-loading { position: absolute; inset: 12px; display: grid; place-items: center; color: var(--muted); text-align: center; font-size: 12px; line-height: 1.55; }
+.scene-move-status { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 18px); margin: 0;
+  padding: 6px 9px; color: #63382d; background: #fff0eb; border: 1px solid #e0aea1; border-radius: 6px; font-size: 11px; font-weight: 700; }
+.scene-bottom { margin-top: 7px; }
+#scene-furniture-hint { color: var(--muted); font-size: 11px; line-height: 1.5; }
+#room-photos-dialog { width: min(830px, calc(100vw - 26px)); }
+.room-photo-main { margin: 0; }
+.room-photo-main > img { display: block; width: 100%; height: min(53vh, 540px); object-fit: contain; background: #edf0ec; border-radius: 7px; }
+.room-photo-main figcaption { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; font-size: 12px; color: var(--muted); }
+.room-photo-main figcaption span { overflow-wrap: anywhere; }
+.room-photo-main figcaption button { flex: none; }
+.room-photo-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+.room-photo-thumbs button { width: 66px; height: 49px; padding: 2px; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.room-photo-thumbs button[aria-pressed="true"] { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+.room-photo-thumbs img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 3px; }
+@media (max-width: 770px) {
+  .scene-surface { height: clamp(320px, 48vh, 430px); }
+  .plan-page-3d .mat-card { grid-row: auto; }
+  .scene-view-label select { min-width: 90px; }
+}
+@media (max-width: 370px) {
+  .scene-surface { height: 318px; }
+  .scene-toolbar { align-items: start; }
+  .scene-view-label select { max-width: 125px; }
+}
