@@ -321,37 +321,42 @@ function roundTop(parent, material, width, depth, height, y) {
   return top;
 }
 
-function partition(parent, w, d, height, model, palette) {
+function partition(parent, w, d, height, model, rounded) {
   const booths = model.shape === 'booth';
   const glass = solid(booths ? '#e7dfcf' : (model.color || '#a45f3c'));
+  const depthAt = (x) => rounded ? d * Math.sqrt(Math.max(0, 1 - (2 * x / w) ** 2)) : d;
   if (booths) {
-    addBox(parent, glass, 0, height + .19, 0, w, .38, .024);
+    addBox(parent, glass, 0, height + .19, 0, w * (rounded ? .96 : 1), .38, .024);
     for (let i = 1; i < Math.ceil((model.seats || 4) / 2); i++) {
       const x = w * (i / Math.ceil((model.seats || 4) / 2) - .5);
-      addBox(parent, glass, x, height + .19, 0, .024, .38, d * .93);
+      addBox(parent, glass, x, height + .19, 0, .024, .38, depthAt(x) * .9);
     }
   } else {
-    addBox(parent, glass, 0, height + .115, d * .47, w, .23, .022);
-    for (const x of [-w / 2 + .01, w / 2 - .01]) addBox(parent, glass, x, height + .11, d * .14, .022, .22, d * .67);
+    const edge = rounded ? w * .36 : w / 2 - .012;
+    const back = d * (rounded ? .29 : .47);
+    const front = d * (rounded ? -.18 : -.195);
+    addBox(parent, glass, 0, height + .115, back, 2 * edge + .022, .23, .022);
+    for (const x of [-edge, edge]) addBox(parent, glass, x, height + .11, (back + front) / 2, .022, .22, back - front);
     const seats = Math.min(model.seats || 1, 8);
     for (let i = 1; i < seats; i++) {
-      addBox(parent, glass, w * (i / seats - .5), height + .11, d * .12, .02, .22, d * .7);
+      addBox(parent, glass, edge * (2 * i / seats - 1), height + .11, (back + front) / 2, .02, .22, back - front);
     }
   }
 }
 
-function table(parent, w, d, kind, palette, model) {
+function table(parent, w, d, kind, palette, model, finish) {
   const study = kind === 'studytable';
   const height = model.height ? metres(model.height) : study ? .735 : .34;
   const thickness = Math.min(study ? .045 : .035, height / 4);
-  const frame = model.frame ? solid(model.frame) : study ? palette.frame : palette.edge;
+  const frame = finish || (model.frame ? solid(model.frame) : study ? palette.frame : palette.edge);
+  const surface = finish || palette.wood;
+  const rounded = model.tableShape === 'round' || (!model.tableShape && model.shape === 'oval');
   const leg = Math.min(.047, w / 6, d / 6);
-  if (model.shape === 'oval') roundTop(parent, palette.wood, w, d, thickness, height - thickness / 2);
-  else addBox(parent, palette.wood, 0, height - thickness / 2, 0, w, thickness, d);
+  if (rounded) roundTop(parent, surface, w, d, thickness, height - thickness / 2);
+  else addBox(parent, surface, 0, height - thickness / 2, 0, w, thickness, d);
   for (const x of [-1, 1]) for (const z of [-1, 1]) {
-    const oval = model.shape === 'oval';
-    const insetX = oval ? w * .33 : Math.max(leg / 2, w / 2 - .074);
-    const insetZ = oval ? d * .24 : Math.max(leg / 2, d / 2 - .065);
+    const insetX = rounded ? w * .28 : Math.max(leg / 2, w / 2 - .074);
+    const insetZ = rounded ? d * .28 : Math.max(leg / 2, d / 2 - .065);
     addBox(parent, frame, x * insetX, (height - thickness) / 2, z * insetZ, leg, height - thickness, leg);
   }
   if (study) addBox(parent, frame, 0, height - thickness - .026, 0, w * .78, .051, Math.min(d * .7, .074));
@@ -360,14 +365,14 @@ function table(parent, w, d, kind, palette, model) {
     addBox(parent, palette.frame, 0, height + .004, 0, outlet, .009, Math.min(d * .25, .065));
     for (const x of [-.26, .26]) addBox(parent, palette.graphite, x * outlet, height + .01, 0, outlet * .32, .006, d * .045);
   }
-  if (model.shape === 'booth' || model.shape === 'carrel') partition(parent, w, d, height, model, palette);
+  if (model.shape === 'booth' || model.shape === 'carrel') partition(parent, w, d, height, model, rounded);
 }
 
-function chair(parent, w, d, kind, palette, model) {
+function chair(parent, w, d, kind, palette, model, finish) {
   const high = kind === 'studychair';
   const seatY = high ? .46 : .059;
   const backHeight = model.height ? Math.max(.06, metres(model.height) - seatY) : high ? .40 : .28;
-  const upholstery = model.color ? solid(model.color) : high ? palette.frame : solid('#c7aa96');
+  const upholstery = finish || (model.color ? solid(model.color) : high ? palette.frame : solid('#c7aa96'));
   const molded = model.shape === 'molded';
   if (molded) {
     addBox(parent, upholstery, 0, .044, 0, w * .91, .057, d * .93);
@@ -386,23 +391,24 @@ function chair(parent, w, d, kind, palette, model) {
   }
 }
 
-function shoeCabinet(parent, w, d, palette, model) {
-  const open = model.shape === 'open';
-  const height = model.height ? metres(model.height) : open ? .62 : .93;
-  const body = model.color ? solid(model.color) : open ? palette.wood : palette.wall;
-  if (open) {
-    for (const x of [-1, 1]) addBox(parent, body, x * (w / 2 - .012), height / 2, 0, .024, height, d);
-    for (const fraction of [.035, .42, .81]) addBox(parent, body, 0, height * fraction, 0, w, .024, d);
-    return;
+function shoeCabinet(parent, w, d, palette, model, finish) {
+  const height = metres(model.height ?? 93);
+  const tiers = model.tiers ?? 3;
+  const board = Math.min(.024, height / (tiers * 4), w / 4);
+  const back = Math.min(.018, d / 4);
+  const innerWidth = w - 2 * board;
+  const body = finish || (model.color ? solid(model.color) : palette.wood);
+  for (const x of [-1, 1]) {
+    addBox(parent, body, x * (w - board) / 2, height / 2, 0, board, height, d);
   }
-  addBox(parent, body, 0, height / 2, 0, w, height, d);
-  for (const fraction of [.275, .74]) {
-    addBox(parent, model.color ? body : palette.blinds, 0, height * fraction, -d / 2 - .004, w * .93, height * .435, .017);
-    addBox(parent, palette.graphite, 0, height * (fraction + .13), -d / 2 - .019, w * .23, .013, .025);
+  addBox(parent, body, 0, height / 2, (d - back) / 2, innerWidth, height, back).name = 'cabinet-back';
+  for (let i = 0; i <= tiers; i++) {
+    addBox(parent, body, 0, board / 2 + i * (height - board) / tiers, -back / 2,
+      innerWidth, board, d - back).name = 'cabinet-shelf';
   }
 }
 
-function stool(parent, w, d, material, palette, model) {
+function stool(parent, w, d, material, palette, model, finish) {
   const plastic = model.shape === 'plastic' || model.shape === 'child-chair';
   const backed = ['backed', 'child-chair'].includes(model.shape);
   const animal = model.shape === 'animal';
@@ -429,7 +435,7 @@ function stool(parent, w, d, material, palette, model) {
       leg.rotation.z = -x * .19;
       leg.rotation.x = z * .19;
     } else {
-      addBox(parent, palette.edge, x * w * .34, legHeight / 2, z * d * .31, .037, legHeight, .037);
+      addBox(parent, finish || palette.edge, x * w * .34, legHeight / 2, z * d * .31, .037, legHeight, .037);
     }
   }
 }
@@ -457,21 +463,22 @@ export function buildFurniture(item, type, model = {}) {
   const w = metres(turn % 2 ? item.h : item.w);
   const d = metres(turn % 2 ? item.w : item.h);
   const palette = materials(model.color || (item.kind === 'studytable' ? '#9c795f' : undefined));
+  const finish = model.finish && (model.finish.wood ? woodMaterial(model.finish.color) : solid(model.finish.color));
   const local = new THREE.Group();
   local.rotation.y = -turn * Math.PI / 2;
   group.add(local);
   group.add(contactShadow(item));
-  if (['kidtable', 'studytable'].includes(item.kind)) table(local, w, d, item.kind, palette, model);
-  if (['floorchair', 'studychair'].includes(item.kind)) chair(local, w, d, item.kind, palette, model);
-  if (item.kind === 'shoe') shoeCabinet(local, w, d, palette, model);
+  if (['kidtable', 'studytable'].includes(item.kind)) table(local, w, d, item.kind, palette, model, finish);
+  if (['floorchair', 'studychair'].includes(item.kind)) chair(local, w, d, item.kind, palette, model, finish);
+  if (item.kind === 'shoe') shoeCabinet(local, w, d, palette, model, finish);
   if (item.kind === 'bean') {
     const height = metres(model.height || 66);
-    const cushion = solid(model.color || type.color);
+    const cushion = finish || solid(model.color || type.color);
     addEllipsoid(local, cushion, 0, height * .32, -d * .04, w * .49, height * .32, d * .44);
     const back = addEllipsoid(local, cushion, 0, height * .55, d * .18, w * .40, height * .45, d * .30);
     back.rotation.x = .27;
   }
-  if (item.kind === 'stool') stool(local, w, d, solid(model.color || type.color), palette, model);
+  if (item.kind === 'stool') stool(local, w, d, finish || solid(model.color || type.color), palette, model, finish);
   const used = new Set();
   local.traverse((object) => { if (object.material) used.add(object.material); });
   for (const mat of Object.values(palette)) {
@@ -482,15 +489,20 @@ export function buildFurniture(item, type, model = {}) {
   return group;
 }
 
-export function outlineFurniture(item, color, fillOpacity = .20) {
+export function outlineFurniture(item, color, rounded = false) {
   const width = metres(item.w) + .055;
   const depth = metres(item.h) + .055;
   const group = new THREE.Group();
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, depth),
-    new THREE.MeshBasicMaterial({ color, opacity: fillOpacity, transparent: true, depthWrite: false }));
+  const shape = rounded ? new THREE.CircleGeometry(1, 36) : new THREE.PlaneGeometry(width, depth);
+  const plane = new THREE.Mesh(shape,
+    new THREE.MeshBasicMaterial({ color, opacity: .20, transparent: true, depthWrite: false }));
+  if (rounded) plane.scale.set(width / 2, depth / 2, 1);
   plane.rotation.x = -Math.PI / 2;
   group.add(plane);
-  const vertices = [[-width / 2, -depth / 2], [width / 2, -depth / 2], [width / 2, depth / 2], [-width / 2, depth / 2]];
+  const vertices = rounded ? Array.from({ length: 36 }, (_, i) => {
+    const angle = i * Math.PI / 18;
+    return [width * Math.cos(angle) / 2, depth * Math.sin(angle) / 2];
+  }) : [[-width / 2, -depth / 2], [width / 2, -depth / 2], [width / 2, depth / 2], [-width / 2, depth / 2]];
   const geometry = new THREE.BufferGeometry().setFromPoints(vertices.map(([x, z]) => new THREE.Vector3(x, .002, z)));
   group.add(new THREE.LineLoop(geometry, new THREE.LineBasicMaterial({ color })));
   return group;

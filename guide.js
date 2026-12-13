@@ -12,7 +12,7 @@ const guideSteps = [
   { view: 'library', panel: 'layout', target: '.mat-card > .plan-fields', title: '평면도와 매트 계산',
     description: '매트 크기, 장당 가격, 시공비를 입력하면 문 앞을 제외한 면적과 비용이 표시됩니다. 평면도에서 가구 위치도 조정할 수 있습니다.' },
   { view: 'library', panel: 'scene', target: '.scene-toolbar', title: '3D 가구 배치',
-    description: '자동 배치로 견적에 넣은 가구를 놓을 수 있습니다. 가구를 끌어 위치를 바꾸고, 빈 공간을 끌어 시점을 돌리세요.' },
+    description: '가구를 선택해 모양과 색상을 바꿀 수 있습니다. 아래의 견적 반영을 누르면 현재 견적 수량에 맞춰 가구를 추가하거나 제거합니다.' },
   { view: 'library', panel: 'layout', target: '[data-plan-action="designs"]', title: '배치안 저장·불러오기',
     description: '가구 배치와 매트 설정을 이름별로 저장해 여러 배치안을 나중에 비교할 수 있습니다.' },
   { view: 'library', panel: 'quote', target: '#backup', title: '견적과 배치안 백업',

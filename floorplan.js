@@ -36,6 +36,29 @@ const furnitureTypes = {
   studychair: { label: '기존 의자', short: '의자', w: 43, h: 43, color: '#bacbdc' },
 };
 
+const furnitureFinishes = {
+  white: { label: '흰색', color: '#f4f2ed' },
+  ivory: { label: '아이보리', color: '#e5d9bd' },
+  gray: { label: '회색', color: '#8c9195' },
+  black: { label: '검정', color: '#292d32' },
+  brown: { label: '갈색', color: '#805e49' },
+  red: { label: '빨강', color: '#b64443' },
+  orange: { label: '주황', color: '#de863d' },
+  yellow: { label: '노랑', color: '#e9bf49' },
+  green: { label: '초록', color: '#55956a' },
+  blue: { label: '파랑', color: '#4f7caf' },
+  pink: { label: '분홍', color: '#e394ac' },
+  natural: { label: '밝은 원목', color: '#d0a779', wood: true },
+  walnut: { label: '월넛 원목', color: '#835a40', wood: true },
+};
+const tableShapes = { round: '원형', rectangle: '사각형' };
+const shoeHeight = { min: 20, max: 250 };
+const maxShoeTiers = 10;
+
+function isTable(kind) {
+  return kind === 'kidtable' || kind === 'studytable';
+}
+
 const studySizes = {
   'gaggum-rombus': [180, 120], 'desker-four': [140, 80], 'desker-oval': [160, 80],
   'gaggum-light2': [140, 50], 'gaggum-light1': [70, 50], 'bestuhl-pilo': [160, 80],
@@ -80,15 +103,26 @@ function normalizeFurniture(room, items) {
   for (const item of items.slice(0, 120)) {
     if (!item || !Object.hasOwn(furnitureTypes, item.kind) || !/^[-a-z0-9]{1,60}$/i.test(item.id) || seen.has(item.id)) continue;
     const type = furnitureTypes[item.kind];
-    const w = validInt(item.w, 15, 300, type.w);
-    const h = validInt(item.h, 15, 300, type.h);
+    let w = validInt(item.w, 15, 300, type.w);
+    let h = validInt(item.h, 15, 300, type.h);
+    const tableShape = isTable(item.kind) && Object.hasOwn(tableShapes, item.tableShape) ? item.tableShape : '';
+    if (tableShape === 'round') w = h = Math.min(w, h);
     const x = validInt(item.x, 0, width - w, null);
     const y = validInt(item.y, 0, depth - h, null);
     if (x === null || y === null) continue;
     seen.add(item.id);
     const rotation = [0, 90, 180, 270].includes(item.rotation) ? item.rotation : 0;
-    furniture.push({ id: item.id, kind: item.kind, x, y, w, h, rotation,
-      ...(typeof item.productId === 'string' ? { productId: item.productId.slice(0, 100) } : {}) });
+    const normalized = { id: item.id, kind: item.kind, x, y, w, h, rotation };
+    if (typeof item.productId === 'string') normalized.productId = item.productId.slice(0, 100);
+    if (Object.hasOwn(furnitureFinishes, item.finish)) normalized.finish = item.finish;
+    if (tableShape) normalized.tableShape = tableShape;
+    if (item.kind === 'shoe') {
+      const height = validInt(item.cabinetHeight, shoeHeight.min, shoeHeight.max, null);
+      const tiers = validInt(item.cabinetTiers, 1, maxShoeTiers, null);
+      if (height !== null) normalized.cabinetHeight = height;
+      if (tiers !== null) normalized.cabinetTiers = tiers;
+    }
+    furniture.push(normalized);
   }
   return furniture;
 }
@@ -320,15 +354,16 @@ function studyChairTargets(tables, specifications) {
   });
 }
 
-function generateFurniture(room, requested, mat) {
+function generateFurniture(room, requested, mat, { existing = null, limit = 60 } = {}) {
   const { width, depth } = floorPlans[room];
-  const items = [];
+  const items = existing ? [...existing] : [];
   let unplaced = 0;
   const indices = {};
+  for (const item of items) indices[item.kind] = (indices[item.kind] ?? 0) + 1;
   const specifications = new Map(requested.map((row) => [row.productId, row]));
   let chairTargets;
   for (const { kind, productId, count, w, h } of requested) {
-    const take = Math.max(0, Math.min(60 - items.length, count));
+    const take = Math.max(0, Math.min(limit - items.length, count));
     unplaced += count - take;
     for (let n = 0; n < take; n += 1) {
       const index = indices[kind] ?? 0;
@@ -338,12 +373,15 @@ function generateFurniture(room, requested, mat) {
       }
       const target = chairTargets?.[index];
       const rotation = kind === 'studychair' ? target?.rotation ?? 0 : kind === 'floorchair' && index % 2 === 0 ? 180 : 0;
-      const draft = { id: `${kind}-${index + 1}`, kind, productId, w, h, rotation };
+      const draft = { id: existing ? crypto.randomUUID() : `${kind}-${index + 1}`, kind, productId, w, h, rotation };
       const preferred = room === 'library' ? preferredLibraryPosition(kind, index, width, depth)
         : kind === 'studychair' ? target?.center || [280, 275]
           : [[158, 190], [380, 190], [158, 330], [380, 330]][index] || [280, 230];
-      const position = room === 'library' && kind === 'shoe'
-        ? libraryShoePosition(draft, items, mat) : bestPosition(room, draft, items, mat, preferred, true);
+      const nearEntry = room === 'library' && kind === 'shoe';
+      const position = nearEntry
+        ? libraryShoePosition(draft, items, mat) ||
+          bestPosition(room, { ...draft, rotation: 180 }, items, mat, [libraryDoorCenter + 215, 60], true)
+        : bestPosition(room, draft, items, mat, preferred, true);
       if (position) items.push(position);
       else unplaced += 1;
     }

@@ -43,14 +43,14 @@ const modelsByProduct = {
   'gaggum-rombus': { color: '#dfbc8e', height: 74, shape: 'booth', frame: '#e4ddd1' },
   'gaggum-light2': { color: '#a45f3c', shape: 'carrel' },
   'gaggum-light1': { color: '#a45f3c', shape: 'carrel' },
-  'coupang-1': { w: 60, shape: 'open' },
+  'coupang-1': { w: 60, height: 62 },
   'coupang-4': { shape: 'animal' },
   'coupang-5': { shape: 'animal' },
   'coupang-lemon-tree': { shape: 'oval' },
   'coupang-h320': { height: 32 },
   'coupang-isofa-ach100': { shape: 'child-chair' },
   'coupang-senorkim-stool': { shape: 'backed' },
-  'coupang-meraka': { shape: 'open' },
+  'coupang-meraka': { height: 62 },
 };
 
 function productKind(product) {
@@ -79,6 +79,17 @@ function productModel(product, kind) {
   };
 }
 
+function placedModel(item, model) {
+  const finish = furnitureFinishes[item.finish];
+  return {
+    ...model, finish, tableShape: item.tableShape,
+    ...(item.kind === 'shoe' ? {
+      height: item.cabinetHeight ?? Math.max(shoeHeight.min, Math.min(shoeHeight.max, model.height ?? 93)),
+      tiers: item.cabinetTiers ?? 3,
+    } : {}),
+  };
+}
+
 function furnitureDraft(kind, product) {
   const { w, h, shape, seats } = productModel(product, kind);
   return { kind, productId: product?.id || '', w, h, shape, seats };
@@ -92,36 +103,59 @@ function matchFurniture(room, data = state) {
   return rows;
 }
 
-function assignFurnitureProducts(items, rows, oldOnly = false) {
+function attachLegacyProducts(items, rows) {
   const amounts = new Map(rows.filter(({ productId }) => productId).map(({ productId, count }) => [productId, count]));
-  const eligible = (item) => !oldOnly || item.productId === undefined;
-  const keep = new Set();
   for (const item of items) {
     const count = amounts.get(item.productId);
     if (!count) continue;
     amounts.set(item.productId, count - 1);
-    keep.add(item.id);
   }
-  let changed = 0;
   for (const item of items) {
-    if (!eligible(item) || keep.has(item.id)) continue;
+    if (item.productId !== undefined) continue;
     const row = rows.find(({ kind, productId }) => kind === item.kind && amounts.get(productId) > 0);
     if (row) amounts.set(row.productId, amounts.get(row.productId) - 1);
-    const productId = row?.productId ?? item.productId ?? '';
-    if (item.productId === productId) continue;
-    item.productId = productId;
-    changed += 1;
+    item.productId = row?.productId || '';
   }
-  return changed;
 }
 
 function migrateFurnitureProducts(data) {
   for (const room of Object.keys(floorPlans)) {
     const rows = matchFurniture(room, data);
     const items = data.planner.rooms[room];
-    if (items) assignFurnitureProducts(items, rows, true);
-    for (const design of data.planner.designs[room]) assignFurnitureProducts(design.items, rows, true);
+    if (items) attachLegacyProducts(items, rows);
+    for (const design of data.planner.designs[room]) attachLegacyProducts(design.items, rows);
   }
+}
+
+function syncQuoteFurniture(room, items, selectedRows, mat) {
+  const rows = selectedRows.filter(({ productId }) => productId);
+  const kinds = new Map(rows.map(({ productId, kind }) => [productId, kind]));
+  const remaining = new Map(rows.map(({ productId, count }) => [productId, count]));
+  const retained = new Map();
+  const surplus = [];
+  for (const item of items) {
+    const count = kinds.get(item.productId) === item.kind ? remaining.get(item.productId) : 0;
+    if (!item.productId || count > 0) {
+      retained.set(item.id, item);
+      if (count > 0) remaining.set(item.productId, count - 1);
+    } else {
+      surplus.push(item);
+    }
+  }
+  let replaced = 0;
+  for (const item of surplus) {
+    const row = rows.find(({ kind, productId }) => kind === item.kind && remaining.get(productId) > 0);
+    if (!row) continue;
+    retained.set(item.id, { ...item, productId: row.productId });
+    remaining.set(row.productId, remaining.get(row.productId) - 1);
+    replaced += 1;
+  }
+  const existing = items.flatMap(({ id }) => retained.has(id) ? [retained.get(id)] : []);
+  const requested = rows.map((row) => ({ ...row, count: remaining.get(row.productId) }));
+  const result = generateFurniture(room, requested, mat, { existing, limit: 120 });
+  return {
+    ...result, replaced, removed: items.length - existing.length, added: result.items.length - existing.length,
+  };
 }
 
 function furnitureOptions(room) {
@@ -181,17 +215,24 @@ function dimensionsSvg(room) {
 
 function furnitureSvg(item, room, allItems, mat) {
   const type = furnitureTypes[item.kind];
+  const model = placedModel(item, productModel(furnitureProduct(item), item.kind));
   const selected = selectedFurniture[room] === item.id;
   const invalid = !furnitureFits(room, item, allItems, mat);
   const font = room === 'library' ? 15 : 11;
   const width = Math.min(item.w, item.h);
+  const color = model.finish?.color || type.color;
+  const luminance = [1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16));
+  const dark = .213 * luminance[0] + .715 * luminance[1] + .072 * luminance[2] < 125;
+  const ellipse = isTable(item.kind) && (model.tableShape === 'round' || (!model.tableShape && model.shape === 'oval'));
+  const shape = ellipse ? `<ellipse cx="${item.w / 2}" cy="${item.h / 2}" rx="${item.w / 2}" ry="${item.h / 2}"`
+    : `<rect width="${item.w}" height="${item.h}" rx="${type.round ? width * .35 : isTable(item.kind) && model.tableShape === 'rectangle' ? 0 : 5}"`;
   const accessible = esc(`${furnitureProduct(item)?.name || type.label}, ${centimetres(item.w)} × ${centimetres(item.h)}, 왼쪽 ${item.x} cm, 위쪽 ${item.y} cm`);
   return `<g class="placed-item ${selected ? 'is-current' : ''} ${invalid ? 'collision' : ''}"
     data-furniture="${esc(item.id)}" transform="translate(${item.x} ${item.y})"
     tabindex="0" role="button" aria-pressed="${selected}" aria-label="${accessible}">
     <title>${accessible}</title>
-    <rect width="${item.w}" height="${item.h}" rx="${type.round ? width * .35 : 5}" fill="${type.color}"/>
-    ${item.kind === 'shoe' || (item.w >= 31 && item.h >= 30) ? svgLabel(type.short, item.w / 2, item.h / 2, Math.min(font, item.w / (type.short.length + .18))) : ''}
+    ${shape} class="furniture-footprint" fill="${color}"/>
+    ${item.kind === 'shoe' || (item.w >= 31 && item.h >= 30) ? svgLabel(type.short, item.w / 2, item.h / 2, Math.min(font, item.w / (type.short.length + .18)), dark && !invalid ? 'light-furniture-label' : '') : ''}
     </g>`;
 }
 
@@ -300,10 +341,13 @@ function matControls() {
 
 function furnitureInspector(room) {
   const item = plannerItems().find((furniture) => furniture.id === selectedFurniture[room]);
-  if (!item) return '<p class="plan-note">배치 화면에서 가구를 선택해 치수를 수정하거나 회전할 수 있습니다.</p>';
+  if (!item) return '<p class="plan-note">배치 화면에서 가구를 선택하면 모양, 색상, 치수를 조정할 수 있습니다.</p>';
   const { label } = furnitureTypes[item.kind];
   const product = furnitureProduct(item);
   const photo = imageUrl(product?.image || '');
+  const model = placedModel(item, productModel(product, item.kind));
+  const round = item.tableShape === 'round';
+  const cabinet = item.kind === 'shoe';
   const options = state.products.filter((candidate) => productKind(candidate) === item.kind);
   const conflict = furnitureFits(room, item, plannerItems(), state.planner.mat) ? '' : '<p class="plan-warning plan-note">이 가구가 문 또는 다른 가구와 간섭합니다. 위치를 조정하세요.</p>';
   return `<div class="furniture-inspector">
@@ -313,9 +357,28 @@ function furnitureInspector(room) {
         ${options.map((option) => `<option value="${esc(option.id)}" ${product?.id === option.id ? 'selected' : ''}>${esc(option.name)}</option>`).join('')}
       </select></label>` : ''}
     ${product && photo ? `<a class="furniture-photo" href="${esc(webUrl(product.url))}" target="_blank" rel="noopener noreferrer"><img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">상품 사진 · 판매처 ${icon('external')}</a>` : ''}
+    <div class="furniture-appearance">
+      ${isTable(item.kind) ? `<label class="plan-field">테이블 모양
+        <select id="furniture-shape"><option value="">기본 모양</option>
+          ${Object.entries(tableShapes).map(([key, text]) => `<option value="${key}" ${item.tableShape === key ? 'selected' : ''}>${text}</option>`).join('')}
+        </select></label>` : ''}
+      <label class="plan-field">색상·마감
+        <div class="finish-picker"><i aria-hidden="true" style="--swatch:${model.finish?.color || model.color || furnitureTypes[item.kind].color}"></i>
+          <select id="furniture-finish"><option value="">기본 색상·마감</option>
+            ${Object.entries(furnitureFinishes).map(([key, finish]) => `<option value="${key}" ${item.finish === key ? 'selected' : ''}>${finish.label}</option>`).join('')}
+          </select>
+        </div>
+      </label>
+    </div>
+    ${cabinet ? '<p class="plan-note">뒤판이 있고 앞이 열린 신발장</p>' : ''}
     <form id="furniture-size" class="inspector-form">
-      ${numberField('furniture-width', '가로', item.w, 15, 300, 'cm')}
-      ${numberField('furniture-depth', '세로', item.h, 15, 300, 'cm')}
+      ${numberField('furniture-width', round ? '지름' : '가로', item.w, 15, 300, 'cm')}
+      ${round ? '' : numberField('furniture-depth', '세로', item.h, 15, 300, 'cm')}
+      ${cabinet ? `${numberField('furniture-height', '높이', model.height, shoeHeight.min, shoeHeight.max, 'cm')}
+        <label class="plan-field">선반 단수
+          <select id="furniture-tiers">${Array.from({ length: maxShoeTiers }, (_, index) => index + 1).map((count) =>
+    `<option value="${count}" ${model.tiers === count ? 'selected' : ''}>${count}단</option>`).join('')}</select>
+        </label>` : ''}
       <button type="submit" class="secondary plan-reset">치수 적용</button>
     </form>
     <div class="furniture-actions">
@@ -328,8 +391,12 @@ function furnitureInspector(room) {
 }
 
 function furnitureCount(room) {
-  const expected = matchFurniture(room).reduce((sum, { count }) => sum + count, 0);
-  return `${plannerItems().length}개 배치됨 · 견적 기준 ${expected}개`;
+  const items = plannerItems();
+  const rows = matchFurniture(room).filter(({ productId }) => productId);
+  const expected = rows.reduce((sum, { count }) => sum + count, 0);
+  const applied = rows.reduce((sum, { productId, kind, count }) =>
+    sum + Math.min(count, items.filter((item) => item.productId === productId && item.kind === kind).length), 0);
+  return `${items.length}개 배치됨 · 견적 가구 ${applied}/${expected}개 반영`;
 }
 
 function layoutPanel(scene = false) {
@@ -375,10 +442,10 @@ function layoutPanel(scene = false) {
             <button class="secondary" type="button" data-plan-action="add-furniture">${icon('plus')}가구 추가</button>
           </div>
           <div class="furniture-actions">
-            <button class="secondary" type="button" data-plan-action="match-products">견적 상품 반영</button>
+            <button class="secondary" type="button" data-plan-action="match-products">견적 반영</button>
             ${isLibrary ? `<button class="secondary" type="button" data-plan-action="shoe-entry">${icon('desk')}신발장 입구로 이동</button>` : ''}
           </div>
-          <p class="plan-note">견적 상품 반영은 위치와 치수를 유지합니다. 전체 수량을 맞추려면 자동 배치를 사용하세요.</p>
+          <p class="plan-note">견적에 맞춰 가구를 추가·제거합니다. 유지되는 가구의 위치와 설정은 그대로 두고, 기본 모델과 기존 의자도 유지합니다.</p>
           <div id="furniture-inspector">${furnitureInspector(room)}</div>
         </section>
       </div>
@@ -418,12 +485,19 @@ function selectedItem() {
 }
 
 function replaceFurniture(item, next, refocus = false) {
-  if (!furnitureFits(state.view, next, plannerItems(), state.planner.mat)) {
+  const items = plannerItems();
+  const moved = ['x', 'y', 'w', 'h'].some((key) => item[key] !== next[key]);
+  if (moved && !furnitureFits(state.view, next, items, state.planner.mat)) {
     notify('벽, 문 개폐 범위, 고정 시설 또는 다른 가구와 겹칩니다.');
     return false;
   }
-  Object.assign(item, next);
-  save();
+  const index = items.indexOf(item);
+  if (index === -1) return false;
+  items[index] = next;
+  if (!save()) {
+    items[index] = item;
+    return false;
+  }
   redrawFloor();
   if (refocus) furnitureNode(item.id)?.focus({ preventScroll: true });
   return true;
@@ -621,12 +695,23 @@ function runPlanAction(action) {
       break;
     }
     case 'match-products': {
-      const updated = assignFurnitureProducts(items, matchFurniture(room));
-      if (updated) {
-        save();
-        redrawFloor();
+      const result = syncQuoteFurniture(room, items, matchFurniture(room), mat);
+      if (result.added || result.removed || result.replaced) {
+        state.planner.rooms[room] = result.items;
+        if (!save()) {
+          state.planner.rooms[room] = items;
+          break;
+        }
+        if (!result.items.some((item) => item.id === selectedFurniture[room])) selectedFurniture[room] = '';
       }
-      notify(updated ? `견적 상품 ${updated}개의 모델을 반영했습니다.` : '바꿀 배치 상품이 없습니다.');
+      redrawFloor();
+      const status = [
+        result.added ? `${result.added}개 추가` : '',
+        result.removed ? `${result.removed}개 제거` : '',
+        result.replaced ? `${result.replaced}개 상품 변경` : '',
+        result.unplaced ? `${result.unplaced}개 배치 공간 부족` : '',
+      ].filter(Boolean).join(' · ');
+      notify(status || '이미 견적 수량에 맞게 배치되어 있습니다.');
       break;
     }
     case 'add-furniture': {
@@ -777,7 +862,7 @@ function saveDesign(event) {
 
 function sameDesign(a, b) {
   return a.items.length === b.items.length &&
-    a.items.every((item, i) => Object.keys(item).every((key) => item[key] === b.items[i][key])) &&
+    a.items.every((item, i) => [...Object.keys(item), ...Object.keys(b.items[i])].every((key) => item[key] === b.items[i][key])) &&
     Object.keys(a.mat ?? {}).every((key) => a.mat[key] === b.mat?.[key]);
 }
 
@@ -825,13 +910,23 @@ function bindPlanner() {
   });
   workspace.addEventListener('change', (event) => {
     const input = event.target;
-    if (input.id === 'furniture-product') {
+    if (['furniture-product', 'furniture-shape', 'furniture-finish'].includes(input.id)) {
       const item = selectedItem();
       if (item) {
-        item.productId = input.value;
-        save();
-        redrawFloor();
-        byId('furniture-product')?.focus({ preventScroll: true });
+        const next = { ...item };
+        if (input.id === 'furniture-product') next.productId = input.value;
+        if (input.id === 'furniture-finish') next.finish = input.value || undefined;
+        if (input.id === 'furniture-shape') {
+          next.tableShape = input.value || undefined;
+          if (next.tableShape === 'round') {
+            const diameter = Math.min(item.w, item.h);
+            next.x += Math.round((item.w - diameter) / 2);
+            next.y += Math.round((item.h - diameter) / 2);
+            next.w = next.h = diameter;
+          }
+        }
+        if (!replaceFurniture(item, next)) redrawFloor();
+        byId(input.id)?.focus({ preventScroll: true });
       }
       return;
     }
@@ -845,7 +940,22 @@ function bindPlanner() {
     event.preventDefault();
     const item = selectedItem();
     if (!item) return;
-    replaceFurniture(item, { ...item, w: Number(byId('furniture-width').value), h: Number(byId('furniture-depth').value) });
+    const w = validInt(Number(byId('furniture-width').value), 15, 300, null);
+    const h = item.tableShape === 'round' ? w : validInt(Number(byId('furniture-depth').value), 15, 300, null);
+    if (w === null || h === null) {
+      notify('가구의 바닥 치수를 15~300 cm 사이로 입력하세요.');
+      return;
+    }
+    const next = { ...item, w, h };
+    if (item.kind === 'shoe') {
+      next.cabinetHeight = validInt(Number(byId('furniture-height').value), shoeHeight.min, shoeHeight.max, null);
+      if (next.cabinetHeight === null) {
+        notify(`신발장 높이를 ${shoeHeight.min}~${shoeHeight.max} cm 사이로 입력하세요.`);
+        return;
+      }
+      next.cabinetTiers = Number(byId('furniture-tiers').value);
+    }
+    if (replaceFurniture(item, next)) byId('furniture-size')?.querySelector('button[type="submit"]')?.focus({ preventScroll: true });
   });
   workspace.addEventListener('keydown', (event) => {
     const node = event.target.closest('[data-furniture]');

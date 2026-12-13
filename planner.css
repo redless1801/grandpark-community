@@ -47,11 +47,13 @@
 .measure-label, .door-label, .window-label, .board-label { fill: #465e4d; font-weight: 700; }
 .door-label { fill: #815044; }
 .placed-item { cursor: grab; touch-action: none; color: #3e473d; outline: none; }
-.placed-item rect { stroke: #675d49; stroke-width: .85; vector-effect: non-scaling-stroke; }
+.furniture-footprint { stroke: #675d49; stroke-width: .85; vector-effect: non-scaling-stroke; }
 .placed-item text { fill: #383e34; font-weight: 700; pointer-events: none; }
-.placed-item:hover rect, .placed-item:focus-visible rect, .placed-item.is-current rect { stroke: #284d35; stroke-width: 2.5; }
+.placed-item .light-furniture-label { fill: #fff; }
+.placed-item:hover .furniture-footprint, .placed-item:focus-visible .furniture-footprint, .placed-item.is-current .furniture-footprint { stroke: #284d35; stroke-width: 2.5; }
 .placed-item.is-current { cursor: grabbing; }
-.placed-item.collision rect { fill: #e2a99a; stroke: #9f4b3f; stroke-width: 2.5; }
+.placed-item.collision .furniture-footprint { fill: #e2a99a; stroke: #9f4b3f; stroke-width: 2.5; }
+.placed-item.collision .light-furniture-label { fill: #383e34; }
 .plan-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 13px; margin: 10px 0 0; color: var(--muted); font-size: 11px; }
 .plan-legend span, .mat-visibility { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .legend-door, .legend-mat, .legend-cut, .legend-fixed, .legend-bare-entry { display: block; width: 12px; height: 12px; border-radius: 2px; }
@@ -95,8 +97,11 @@
 .furniture-inspector { border-top: 1px solid var(--line); padding-top: 9px; }
 .inspector-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; font-size: 13px; }
 .inspector-title span { color: var(--muted); font-size: 11px; }
-.inspector-form { grid-template-columns: minmax(56px,100px) minmax(56px,100px) auto; width: fit-content; }
-.furniture-actions { display: flex; gap: 9px; margin-top: 7px; }
+.inspector-form, .furniture-appearance { max-width: 360px; }
+.furniture-appearance { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 9px; }
+.finish-picker { display: flex; align-items: center; gap: 6px; }
+.finish-picker i { flex: 0 0 17px; height: 17px; background: var(--swatch); border: 1px solid #a7ad9f; border-radius: 4px; }
+.furniture-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 7px; }
 #plan-photo-dialog { width: min(840px, calc(100vw - 26px)); }
 #plan-photo-preview { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; margin: 0 auto; }
 #design-form label { display: block; margin-bottom: 5px; color: #435143; font-size: 12px; font-weight: 700; }

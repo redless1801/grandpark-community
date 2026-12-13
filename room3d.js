@@ -62,7 +62,7 @@ async function beginRoomScene(room) {
   const holder = byId('scene-surface');
   if (!holder) return;
   const visit = sceneVisit;
-  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=4')]);
+  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=5')]);
   try {
     const [three, models] = await loaded;
     if (visit !== sceneVisit || !holder.isConnected) return;
@@ -256,11 +256,11 @@ class RoomScene {
     this.updateCamera();
   }
 
-  furnitureAppearance(product, kind) {
-    const model = productModel(product, kind);
+  furnitureAppearance(item, product) {
+    const model = placedModel(item, productModel(product, item.kind));
     const image = imageUrl(product?.image || '');
     const seedImage = initial.products.find((entry) => entry.id === product?.id)?.image;
-    if (!image || product?.model?.color || (model.color && image === seedImage)) return model;
+    if (model.finish || !image || product?.model?.color || (model.color && image === seedImage)) return model;
     let cached = photoColors.get(image);
     if (!cached) {
       cached = { promise: readPhotoColor(image).then((color) => { cached.color = color; }) };
@@ -306,7 +306,7 @@ class RoomScene {
     }
     for (const item of items) {
       const product = furnitureProduct(item);
-      const model = this.furnitureAppearance(product, item.kind);
+      const model = this.furnitureAppearance(item, product);
       const shape = JSON.stringify([item.kind, item.productId, item.w, item.h, item.rotation, model]);
       let entry = this.meshes.get(item.id);
       if (entry?.shape !== shape) {
@@ -340,10 +340,12 @@ class RoomScene {
       this.marker = null;
       return;
     }
-    const key = `${item.w}/${item.h}/${blocked}`;
+    const rounded = isTable(item.kind) && (item.tableShape === 'round' ||
+      (!item.tableShape && productModel(furnitureProduct(item), item.kind).shape === 'oval'));
+    const key = `${item.w}/${item.h}/${blocked}/${rounded}`;
     if (!this.marker || key !== this.markerKey) {
       if (this.marker) this.models.disposeSceneObject(this.marker);
-      this.marker = this.models.outlineFurniture(item, blocked ? '#e87861' : '#76b98b');
+      this.marker = this.models.outlineFurniture(item, blocked ? '#e87861' : '#76b98b', rounded);
       this.markerKey = key;
       this.scene.add(this.marker);
     }
