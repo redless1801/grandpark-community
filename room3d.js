@@ -3,10 +3,12 @@
 const sceneViewpoints = {
   study: [
     { id: 'overview', name: '전체 보기', theta: -.59, elevation: .61 },
+    { id: 'front', name: '정면 보기', position: [.5, 1.45, .96], target: [.5, 1.45, .12] },
     { id: 'window', name: '창과 테이블', position: [.12, 1.62, .88], target: [.72, .92, .20] },
   ],
   library: [
     { id: 'overview', name: '전체 보기', theta: -2.70, elevation: .62 },
+    { id: 'front', name: '정면 보기', position: [.50, 1.45, .18], target: [.50, 1.45, .93] },
     { id: 'entrance', name: '출입구에서 책장 쪽', position: [.64, 1.58, .15], target: [.14, .98, .72] },
     { id: 'bench', name: '고정 벤치 쪽', position: [.68, 1.54, .46], target: [.96, 1.05, .52] },
     { id: 'shelf-west', name: '왼쪽 고정 책장', position: [.15, 1.52, .46], target: [.10, 1.13, .97] },
@@ -64,7 +66,7 @@ async function beginRoomScene(room) {
   const holder = byId('scene-surface');
   if (!holder) return;
   const visit = sceneVisit;
-  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=8')]);
+  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=9')]);
   try {
     const [three, models] = await loaded;
     if (visit !== sceneVisit || !holder.isConnected) return;
@@ -278,7 +280,7 @@ class RoomScene {
 
   furnitureAppearance(item, product) {
     const model = placedModel(item, productModel(product, item.kind));
-    const image = imageUrl(product?.image || '');
+    const image = cataloguePhoto(product);
     const seedImage = initial.products.find((entry) => entry.id === product?.id)?.image;
     if (model.finish || model.customColor || !image || product?.model?.color || model.optionColor || (model.color && image === seedImage)) return model;
     let cached = photoColors.get(image);

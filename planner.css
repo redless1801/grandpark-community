@@ -22,6 +22,12 @@
 .drawing-top .primary { min-height: 34px; padding-inline: 10px; }
 .drawing-top .secondary { min-height: 34px; padding-inline: 8px; }
 .plan-furniture-picker { margin-top: 8px; }
+.drawing-card:is(:fullscreen, .is-fullscreen-fallback) { background: #fff; padding: 12px; overflow: auto; border-radius: 0; }
+.drawing-card.is-fullscreen-fallback { position: fixed; inset: 0; z-index: 50; }
+body:has(.drawing-card.is-fullscreen-fallback) { overflow: hidden; }
+.drawing-card:is(:fullscreen, .is-fullscreen-fallback) .drawing-surface,
+.drawing-card:is(:fullscreen, .is-fullscreen-fallback) .scene-surface { height: calc(100dvh - 195px); min-height: 240px; }
+.drawing-card:is(:fullscreen, .is-fullscreen-fallback) .floor-svg { min-width: 0; max-height: none; height: 100%; }
 .drawing-surface { border: 1px solid #e8ece3; background: #f4f6ef; border-radius: 8px; overflow: auto; scrollbar-color: #b0bfaa #eff2e9; }
 .floor-svg { display: block; width: 100%; height: auto; min-width: 520px; max-height: 550px; }
 .plan-study .floor-svg { min-width: 400px; }

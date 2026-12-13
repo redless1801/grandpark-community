@@ -92,6 +92,8 @@ function loadQuoteFont() {
 }
 
 function quoteSpecifications(product) {
+  const verified = catalogueSpecLabel(product);
+  if (verified) return [product.seats ? `${product.seats}인용` : '', verified].filter(Boolean).join(' · ');
   const model = product.model || {};
   const dimensions = [['가로', model.width], ['세로', model.depth], ['높이', model.height]]
     .filter(([, value]) => value).map(([label, value]) => `${label} ${value}cm`);

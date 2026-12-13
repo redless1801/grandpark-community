@@ -352,7 +352,7 @@ function table(parent, w, d, kind, palette, model, finish) {
   const height = model.height ? metres(model.height) : study ? .735 : .34;
   const thickness = Math.min(study ? .045 : .035, height / 4);
   const frame = finish || (model.frame ? solid(model.frame) : study ? palette.frame : palette.edge);
-  const surface = finish || palette.wood;
+  const surface = finish || (['plastic', 'laminate'].includes(model.material) && model.color ? solid(model.color) : palette.wood);
   const rounded = model.tableShape === 'round' || (!model.tableShape && model.shape === 'oval');
   const leg = Math.min(.047, w / 6, d / 6);
   if (rounded) roundTop(parent, surface, w, d, thickness, height - thickness / 2);
@@ -360,7 +360,11 @@ function table(parent, w, d, kind, palette, model, finish) {
   for (const x of [-1, 1]) for (const z of [-1, 1]) {
     const insetX = rounded ? w * .28 : Math.max(leg / 2, w / 2 - .074);
     const insetZ = rounded ? d * .28 : Math.max(leg / 2, d / 2 - .065);
-    addBox(parent, frame, x * insetX, (height - thickness) / 2, z * insetZ, leg, height - thickness, leg);
+    if (model.material === 'plastic') {
+      addBox(parent, surface, x * insetX, (height - thickness) / 2, z * insetZ, leg * 1.55, height - thickness, leg * 1.55);
+    } else {
+      addBox(parent, frame, x * insetX, (height - thickness) / 2, z * insetZ, leg, height - thickness, leg);
+    }
   }
   if (study) addBox(parent, frame, 0, height - thickness - .026, 0, w * .78, .051, Math.min(d * .7, .074));
   if (model.power) {
@@ -376,6 +380,40 @@ function chair(parent, w, d, kind, palette, model, finish) {
   const seatY = high ? .46 : .059;
   const backHeight = model.height ? Math.max(.06, metres(model.height) - seatY) : high ? .40 : .28;
   const upholstery = finish || (model.color ? solid(model.color) : high ? palette.frame : solid('#c7aa96'));
+  if (model.shape === 'mammut-chair') {
+    const seat = metres(model.seatHeight);
+    const height = metres(model.height);
+    const back = (height - seat) * .42;
+    addBox(parent, upholstery, 0, seat - .018, 0, w * .83, .036, d * .80).name = 'mammut-seat';
+    stoolLegs(parent, w, d, seat - .035, upholstery, true);
+    addBox(parent, upholstery, 0, height - back / 2, d * .35, w * .92, back, .032).name = 'mammut-back';
+    for (const x of [-.24, 0, .24]) {
+      addBox(parent, upholstery, w * x, (height - back + seat) / 2, d * .35, .024, height - back - seat, .023);
+    }
+    return;
+  }
+  if (model.shape === 'child-chair') {
+    const height = metres(model.height);
+    childChair(parent, w, d, height, height * .50, upholstery, true);
+    return;
+  }
+  if (model.shape === 'backed') {
+    const height = metres(model.height);
+    backedStool(parent, w, d, height, height * .55, upholstery, palette.wood, model.seatOutline);
+    return;
+  }
+  if (model.shape === 'apple-chair') {
+    addBox(parent, upholstery, 0, .015, 0, w, .03, d);
+    const upright = addBox(parent, upholstery, 0, metres(model.height) / 2, d * .41, w * .94, metres(model.height), .025);
+    upright.rotation.x = .10;
+    return;
+  }
+  if (model.shape === 'round-stool') {
+    const height = metres(model.height || 30);
+    roundTop(parent, upholstery, w * .86, d * .86, .044, height - .022);
+    stoolLegs(parent, w, d, height - .044, upholstery, true);
+    return;
+  }
   const molded = model.shape === 'molded';
   if (molded) {
     addBox(parent, upholstery, 0, .044, 0, w * .91, .057, d * .93);
@@ -586,6 +624,23 @@ function stool(parent, w, d, type, palette, model, finish) {
       }
       break;
     }
+    case 'umbrella': {
+      const width = Math.min(w, d);
+      roundTop(parent, surface, w, d, .026, .013).name = 'umbrella-base';
+      roundTop(parent, surface, .016, .016, height * .88, .02 + height * .44).name = 'umbrella-pole';
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(width * .47, .008, 10, 40), surface);
+      hoop.rotation.x = -Math.PI / 2;
+      hoop.scale.set(w / width, d / width, 1);
+      hoop.position.y = height * .58;
+      parent.add(hoop);
+      const hook = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, height * .89, 0), new THREE.Vector3(0, height * .96, 0),
+        new THREE.Vector3(width * .11, height - .007, 0), new THREE.Vector3(width * .21, height * .96, 0),
+        new THREE.Vector3(width * .22, height * .90, 0),
+      ]);
+      parent.add(new THREE.Mesh(new THREE.TubeGeometry(hook, 18, .008, 8, false), surface));
+      break;
+    }
     case 'animal':
       animalStool(parent, w, d, height, surface, legs, model.material === 'fleece');
       break;
@@ -634,8 +689,8 @@ function contactShadow(item) {
 export function buildFurniture(item, type, model = {}) {
   const group = new THREE.Group();
   const turn = (item.rotation || 0) / 90;
-  const w = metres(turn % 2 ? item.h : item.w);
-  const d = metres(turn % 2 ? item.w : item.h);
+  const w = metres(model.exactWidth ?? (turn % 2 ? item.h : item.w));
+  const d = metres(model.exactDepth ?? (turn % 2 ? item.w : item.h));
   const palette = materials(model.color || (item.kind === 'studytable' ? '#9c795f' : undefined));
   const finish = model.finish && (model.finish.wood ? woodMaterial(model.finish.color) : solid(model.finish.color));
   const local = new THREE.Group();

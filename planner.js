@@ -159,18 +159,20 @@ function productModel(product, kind) {
   const type = furnitureTypes[kind];
   const size = studySizes[product?.id];
   const known = modelsByProduct[product?.id] || {};
+  const verified = catalogueSpec(product)?.model || {};
   const other = kind === 'stool' && product ? inferOtherFurniture(product) : {};
   const name = product?.name || '';
-  const shape = other.shape ?? known.shape ?? (
+  const shape = verified.shape ?? other.shape ?? known.shape ?? (
     kind === 'studytable' && product?.category === 'partition' ? 'carrel' :
       /타원|oval/i.test(name) ? 'oval' : kind === 'studytable' && product ? 'power' : '');
   return {
     w: product?.model?.width ?? known.w ?? other.w ?? size?.[0] ?? (kind === 'studytable' && product?.seats <= 2 ? 100 : type.w),
     h: product?.model?.depth ?? other.d ?? size?.[1] ?? (kind === 'studytable' && product?.seats <= 2 ? 55 : type.h),
     height: product?.model?.height ?? known.height ?? other.height,
-    color: product?.model?.color || known.color || other.color,
-    material: other.material, optionColor: other.optionColor, seatHeight: other.seatHeight, seatOutline: other.seatOutline, dollEars: other.dollEars,
-    frame: known.frame, shape,
+    color: product?.model?.color || verified.color || known.color || other.color,
+    material: verified.material || other.material, optionColor: other.optionColor,
+    seatHeight: verified.seatHeight ?? other.seatHeight, seatOutline: other.seatOutline, dollEars: other.dollEars,
+    frame: verified.frame ?? known.frame, shape, tiers: verified.tiers,
     power: product?.category === 'power', seats: product?.seats,
   };
 }
@@ -181,11 +183,16 @@ function placedModel(item, model) {
   const preset = furnitureFinishes[item.finish];
   const customColor = item.finishColor;
   const finish = preset && customColor ? { ...preset, color: customColor } : preset;
+  const sideOn = item.rotation % 180 !== 0;
+  const modelWidth = sideOn ? item.h : item.w;
+  const modelDepth = sideOn ? item.w : item.h;
   return {
     ...model, color: customColor || model.color, customColor, finish, tableShape: item.tableShape,
+    exactWidth: Math.ceil(model.w) === modelWidth ? model.w : modelWidth,
+    exactDepth: Math.ceil(model.h) === modelDepth ? model.h : modelDepth,
     ...(item.kind === 'shoe' ? {
       height: item.cabinetHeight ?? Math.max(shoeHeight.min, Math.min(shoeHeight.max, model.height ?? 93)),
-      tiers: item.cabinetTiers ?? 3,
+      tiers: item.cabinetTiers ?? model.tiers ?? 3,
     } : {}),
   };
 }
@@ -218,7 +225,7 @@ function positionOnSurface(room, item, surfaceId) {
 
 function furnitureDraft(kind, product) {
   const { w, h, shape, seats } = productModel(product, kind);
-  return { kind, productId: product?.id || '', w, h, shape, seats };
+  return { kind, productId: product?.id || '', w: Math.ceil(w), h: Math.ceil(h), shape, seats };
 }
 
 function matchFurniture(room, data = state) {
@@ -550,7 +557,7 @@ function furnitureInspector(room) {
   if (!item) return '<p class="plan-note">배치 화면에서 가구를 선택하면 모양, 색상, 치수를 조정할 수 있습니다.</p>';
   const { label } = furnitureTypes[item.kind];
   const product = furnitureProduct(item);
-  const photo = imageUrl(product?.image || '');
+  const photo = cataloguePhoto(product);
   const model = placedModel(item, productModel(product, item.kind));
   const appearance = state.panel === 'scene' && currentRoomScene ? currentRoomScene.furnitureAppearance(item, product) : model;
   const color = appearance.finish?.color || appearance.color || furnitureTypes[item.kind].color;
@@ -572,7 +579,8 @@ function furnitureInspector(room) {
         ${options.map((option) => `<option value="${esc(option.id)}" ${product?.id === option.id ? 'selected' : ''}>${esc(option.name)}</option>`).join('')}
       </select></label>` : ''}
     ${product && photo ? `<a class="furniture-photo" href="${esc(webUrl(product.url))}" target="_blank" rel="noopener noreferrer"><img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">상품 사진 · 판매처 ${icon('external')}</a>` : ''}
-    ${item.kind === 'stool' && product ? `<p class="plan-note">3D 추정 · ${otherFurnitureStyles[model.shape].label}${model.material === 'fleece' ? ' · 양털 질감' : model.material === 'wood' ? ' · 원목' : ''}</p>` : ''}
+    ${item.kind === 'stool' && product && otherFurnitureStyles[model.shape] ? `<p class="plan-note">3D 형태 · ${otherFurnitureStyles[model.shape].label}${model.material === 'fleece' ? ' · 양털 질감' : model.material === 'wood' ? ' · 원목' : ''}</p>` : ''}
+    ${catalogueSpecLabel(product) ? `<p class="plan-note">${esc(catalogueSpecLabel(product))}</p>` : ''}
     <div class="furniture-appearance">
       ${isTable(item.kind) ? `<label class="plan-field">테이블 모양
         <select id="furniture-shape"><option value="">기본 모양</option>
@@ -599,6 +607,7 @@ function furnitureInspector(room) {
       <button type="submit" class="secondary plan-reset">치수 적용</button>
     </form>
     <div class="furniture-actions">
+      ${catalogueSpec(product)?.model ? '<button class="secondary" type="button" data-plan-action="apply-product-size">제품 치수 적용</button>' : ''}
       <button class="secondary" type="button" data-plan-action="rotate">90° 회전</button>
       <button class="text-button danger" type="button" data-plan-action="remove-furniture">가구 제거</button>
     </div>
@@ -639,6 +648,7 @@ function layoutPanel(scene = false) {
             <div class="drawing-actions">
               ${scene ? '' : `<button type="button" class="secondary mobile-plan-zoom" data-plan-action="mobile-plan-zoom" aria-pressed="${mobilePlanZoomed}" aria-controls="drawing-surface">${mobilePlanZoomed ? '맞춤 보기' : '도면 확대'}</button>`}
               <button type="button" class="secondary" data-plan-action="capture">${icon('image')}캡처 저장</button>
+              <button type="button" class="secondary" data-plan-action="fullscreen" aria-pressed="false">전체화면</button>
               <button type="button" class="primary" data-plan-action="auto-furniture">${icon('desk')}자동 배치</button>
             </div></div>
           ${scene ? sceneMarkup(room) : `<div class="drawing-surface ${mobilePlanZoomed ? 'mobile-plan-zoomed' : ''}" id="drawing-surface">${floorSvg(room)}</div>
@@ -662,6 +672,7 @@ function layoutPanel(scene = false) {
           </div>
           <div class="furniture-actions">
             <button class="secondary" type="button" data-plan-action="match-products">견적 반영</button>
+            <button class="secondary" type="button" data-plan-action="apply-all-product-sizes">확인된 치수 적용</button>
             ${isLibrary ? `<button class="secondary" type="button" data-plan-action="shoe-entry">${icon('desk')}신발장 입구로 이동</button>` : ''}
           </div>
           <p class="plan-note">견적에 맞춰 가구를 추가·제거합니다. 유지되는 가구의 위치와 설정은 그대로 두고, 기본 모델과 기존 의자도 유지합니다.</p>
@@ -703,6 +714,45 @@ function saveMatField(input) {
 
 function selectedItem() {
   return plannerItems().find((item) => item.id === selectedFurniture[state.view]);
+}
+
+function verifiedFurnitureSize(item) {
+  const model = catalogueSpec(furnitureProduct(item))?.model;
+  if (!model) return item;
+  let w = Math.ceil(model.width);
+  let h = Math.ceil(model.depth);
+  if (item.tableShape === 'round') w = h = Math.min(w, h);
+  if (item.rotation % 180 !== 0) [w, h] = [h, w];
+  return { ...item, w, h, ...(item.kind === 'shoe' && model.height ? { cabinetHeight: Math.ceil(model.height) } : {}) };
+}
+
+function applyVerifiedFurnitureSizes(room) {
+  const original = plannerItems();
+  const ids = original.filter((item) => catalogueSpec(furnitureProduct(item))?.model).map(({ id }) => id);
+  let draft = original;
+  let changed = 0;
+  let blocked = 0;
+  for (const id of ids) {
+    const item = draft.find((entry) => entry.id === id);
+    const next = verifiedFurnitureSize(item);
+    if (next.w === item.w && next.h === item.h && next.cabinetHeight === item.cabinetHeight) continue;
+    const resized = resizeFurniture(room, next, draft, state.planner.mat);
+    if (resized) {
+      draft = resized;
+      changed += 1;
+    } else {
+      blocked += 1;
+    }
+  }
+  if (changed) {
+    state.planner.rooms[room] = draft;
+    if (!save()) {
+      state.planner.rooms[room] = original;
+      return;
+    }
+    redrawFloor();
+  }
+  notify(ids.length ? `제품 치수 ${changed}개 적용${blocked ? ` · 공간 부족 ${blocked}개` : ''}` : '판매처에서 확인한 치수가 있는 가구가 없습니다.');
 }
 
 function replaceFurniture(item, next, refocus = false, pushNeighbors = false) {
@@ -949,6 +999,33 @@ async function capturePlan(room) {
   }
 }
 
+function updatePlannerFullscreen() {
+  const card = document.querySelector('.drawing-card');
+  if (!card) return;
+  const full = document.fullscreenElement === card || card.classList.contains('is-fullscreen-fallback');
+  const button = card.querySelector('[data-plan-action="fullscreen"]');
+  button.setAttribute('aria-pressed', full);
+  button.textContent = full ? '전체화면 닫기' : '전체화면';
+}
+
+async function togglePlannerFullscreen() {
+  const card = document.querySelector('.drawing-card');
+  if (!card) return;
+  if (document.fullscreenElement === card) {
+    await document.exitFullscreen();
+  } else if (card.classList.contains('is-fullscreen-fallback')) {
+    card.classList.remove('is-fullscreen-fallback');
+  } else {
+    try {
+      if (!card.requestFullscreen) throw new Error('Fullscreen');
+      await card.requestFullscreen();
+    } catch {
+      card.classList.add('is-fullscreen-fallback');
+    }
+  }
+  updatePlannerFullscreen();
+}
+
 function runPlanAction(action) {
   const room = state.view;
   const mat = state.planner.mat;
@@ -956,6 +1033,9 @@ function runPlanAction(action) {
   switch (action) {
     case 'capture':
       capturePlan(room);
+      break;
+    case 'fullscreen':
+      togglePlannerFullscreen();
       break;
     case 'designs':
       openDesigns(room);
@@ -1045,6 +1125,14 @@ function runPlanAction(action) {
         y: Math.round(item.y + (item.h - item.w) / 2), w: item.h, h: item.w, rotation: ((item.rotation ?? 0) + 90) % 360 });
       break;
     }
+    case 'apply-product-size': {
+      const item = selectedItem();
+      if (item && replaceFurniture(item, verifiedFurnitureSize(item), false, true)) notify('확인한 제품 치수를 적용했습니다.');
+      break;
+    }
+    case 'apply-all-product-sizes':
+      applyVerifiedFurnitureSizes(room);
+      break;
     case 'remove-furniture': {
       const item = selectedItem();
       if (!item) return;
@@ -1179,6 +1267,14 @@ function loadDesign(room, design) {
 
 function bindPlanner() {
   const workspace = byId('workspace');
+  document.addEventListener('fullscreenchange', updatePlannerFullscreen);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const overlay = document.querySelector('.drawing-card.is-fullscreen-fallback');
+    if (!overlay) return;
+    overlay.classList.remove('is-fullscreen-fallback');
+    updatePlannerFullscreen();
+  });
   workspace.addEventListener('click', (event) => {
     const nudge = event.target.closest('[data-furniture-nudge]');
     if (nudge) {

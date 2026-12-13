@@ -147,6 +147,11 @@ main { min-width: 0; }
 .quote-head { flex-wrap: wrap; }
 .quote-export-button { margin-left: auto; min-height: 31px; padding-inline: 7px; gap: 3px; font-size: 11px; }
 .quote-export-button svg { width: 12px; height: 12px; }
+.quote-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-left: auto; }
+.product-spec { margin: 4px 0 0; font-size: 11px; color: var(--green-dark); line-height: 1.45; }
+.recommendation { margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
+.recommendation h3 { display: inline-block; margin: 0 10px 0 0; font-size: 15px; }
+.recommendation p, .recommendation details { margin: 6px 0; color: var(--muted); font-size: 12px; }
 .quote-grouping { margin: 10px 0; }
 .quote-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 7px; align-items: center; min-height: 49px; border-bottom: 1px solid #eff1ed; }
 .quote-group + .quote-group { margin-top: 8px; }

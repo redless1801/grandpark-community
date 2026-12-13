@@ -236,8 +236,8 @@ function applyCatalogUpdates(products, revision) {
 function normalizeProductModel(model) {
   const result = {};
   for (const [key, min] of Object.entries(modelDimensions)) {
-    const value = validInt(model?.[key], min, 300, null);
-    if (value !== null) result[key] = value;
+    const value = model?.[key];
+    if (Number.isFinite(value) && value >= min && value <= 300) result[key] = Math.round(value * 10) / 10;
   }
   if (/^#[0-9a-f]{6}$/i.test(model?.color)) result.color = model.color;
   return result;
@@ -271,6 +271,7 @@ function normalizeState(data) {
     };
   });
   applyCatalogUpdates(result.products, data.catalogRevision);
+  if ((data.specRevision ?? 0) < initial.specRevision) applyCatalogueSpecs(result.products);
   if (Object.hasOwn(studyModes, data.studyMode)) result.studyMode = data.studyMode;
   if (Object.hasOwn(views, data.view)) result.view = data.view;
   result.panel = ['layout', 'scene'].includes(data.panel) ? data.panel : 'quote';
@@ -291,6 +292,7 @@ function normalizeState(data) {
     result.quoteLines.push({ productId: id, count: quantity(line.count) });
   }
   migrateFurnitureProducts(result);
+  result.recommendations = normalizeRecommendations(data.recommendations, result.products);
   return result;
 }
 
@@ -318,7 +320,7 @@ function productCard(product) {
   const chosen = product.id === matVendorId
     ? state.planner.mat.active && state.planner.mat.vendor === product.id
     : state.quoteLines.some((line) => line.productId === product.id);
-  const photo = imageUrl(product.image);
+  const photo = cataloguePhoto(product);
   const origin = webUrl(product.url);
   return `<article class="product ${chosen ? 'is-selected' : ''}" data-product-id="${id}">
     <a class="product-image" href="${esc(origin)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(product.name)} 판매처 열기">
@@ -328,6 +330,8 @@ function productCard(product) {
       <div class="product-meta"><span class="category">${category}</span><span>${esc(product.store)}</span>${product.source === 'shared' ? '<span>· 공유 링크</span>' : ''}</div>
       <a class="product-title" href="${esc(origin)}" target="_blank" rel="noopener noreferrer">${esc(product.name)}</a>
       <p class="product-note">${esc(product.note)}</p>
+      <p class="product-spec">${esc(catalogueSpecLabel(product) || '판매처 규격 미확인')}
+        ${catalogueSpec(product)?.source ? ` <a href="${esc(catalogueSpec(product).source)}" target="_blank" rel="noopener noreferrer">규격 출처</a>` : ''}</p>
     </div>
     <div class="product-footer">
       <strong class="product-price" title="${product.date ? `가격 확인 ${product.date}` : '단가 미확인'}">${product.price === null ? '가격 미확인' : money(product.price)}${product.price !== null && Object.hasOwn(studyItems, product.category) ? '<small> / 개</small>' : ''}</strong>
@@ -500,7 +504,10 @@ function quotePanel() {
     <div id="quote-body">
     <div class="quote-head"><span class="metric-icon">${icon('total')}</span><div>
     <h2>${views[scope]} 견적</h2><p>상품 단가 × 수량</p></div>
-    <button type="button" class="secondary quote-export-button" id="quote-export-open">${icon('download')} 견적 내보내기</button></div>
+    <div class="quote-actions">
+      <button type="button" class="secondary quote-export-button" id="recommendations-open">추천 견적</button>
+      <button type="button" class="secondary quote-export-button" id="quote-export-open">${icon('download')} 견적 내보내기</button>
+    </div></div>
     <label class="catalogue-site-filter quote-grouping">견적 보기
       <select id="quote-grouping">
         <option value="category"${quoteGrouping === 'category' ? ' selected' : ''}>품목별 보기</option>
@@ -971,9 +978,10 @@ async function start() {
   const response = await fetch('/seed.json', { cache: 'no-cache' });
   if (!response.ok) throw new Error('상품 목록을 불러올 수 없습니다.');
   const entries = Object.entries({ ...libraryItems, ...studyItems });
-  initial = { version: 1, catalogRevision: 3, view: 'library', panel: 'quote', studyMode: 'power',
+  initial = { version: 1, catalogRevision: 3, specRevision: 1, view: 'library', panel: 'quote', studyMode: 'power',
     planner: createPlanner(), products: await response.json(),
-    quoteLines: entries.map(([, item]) => ({ productId: item.product, count: item.count })) };
+    quoteLines: entries.map(([, item]) => ({ productId: item.product, count: item.count })), recommendations: [] };
+  applyCatalogueSpecs(initial.products);
   state = structuredClone(initial);
   try {
     const saved = localStorage.getItem(storageKey);
@@ -983,7 +991,8 @@ async function start() {
       if (Number.isSafeInteger(previous[boardRevisionKey]) && previous[boardRevisionKey] >= 0) {
         boardBaseRevision = previous[boardRevisionKey];
       }
-      if (!Array.isArray(previous.quoteLines) || (previous.catalogRevision ?? 0) < initial.catalogRevision) save();
+      if (!Array.isArray(previous.quoteLines) || (previous.catalogRevision ?? 0) < initial.catalogRevision ||
+        (previous.specRevision ?? 0) < initial.specRevision) save();
     }
   } catch {
     notify('브라우저 저장본을 읽을 수 없어 초기 조사 목록을 표시합니다.');
@@ -1003,6 +1012,7 @@ async function start() {
   bindRoomScene();
   bindGuide();
   bindQuoteExport();
+  bindRecommendations();
   render();
   setupSharedBoard();
 }

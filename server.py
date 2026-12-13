@@ -214,7 +214,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 archive.close()
                 raise
         # Serve application resources only.
-        if path in ("/", "/index.html", "/app.js", "/shared.js", "/quote-export.js", "/style.css", "/seed.json", "/floorplan.js", "/planner.js",
+        if path in ("/", "/index.html", "/app.js", "/shared.js", "/quote-export.js", "/catalogue-specs.js",
+                    "/recommendations.js", "/style.css", "/seed.json", "/floorplan.js", "/planner.js",
                     "/planner.css", "/room3d.css", "/room3d.js", "/room-models.js", "/guide.js", "/guide.css", "/vendor/three.module.min.js",
                     "/vendor/three.core.min.js", "/vendor/LICENSE", "/vendor/jspdf.umd.min.js", "/vendor/exceljs.min.js",
                     "/vendor/fflate.min.js", "/vendor/NanumGothic-Regular.ttf") or re.fullmatch(r"/assets/[a-z0-9-]+\.(?:webp|woff2)", path):
