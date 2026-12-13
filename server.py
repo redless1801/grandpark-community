@@ -207,7 +207,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 raise
         # Serve application resources only.
         if path in ("/", "/index.html", "/app.js", "/style.css", "/seed.json", "/floorplan.js", "/planner.js",
-                    "/planner.css", "/room3d.css", "/room3d.js", "/room-models.js", "/vendor/three.module.min.js",
+                    "/planner.css", "/room3d.css", "/room3d.js", "/room-models.js", "/guide.js", "/guide.css", "/vendor/three.module.min.js",
                     "/vendor/three.core.min.js", "/vendor/LICENSE") or re.fullmatch(r"/assets/[a-z0-9-]+\.(?:webp|woff2)", path):
             return super().send_head()
         self.send_error(404)

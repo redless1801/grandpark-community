@@ -5,6 +5,13 @@ let furnitureDrag = null;
 let photoRoom = 'library';
 let roomGallery = 'library';
 let roomPhotoIndex = 0;
+let mobilePlanZoomed = false;
+const furnitureNudges = {
+  left: { x: -5, y: 0, symbol: '←', label: '왼쪽으로' },
+  right: { x: 5, y: 0, symbol: '→', label: '오른쪽으로' },
+  up: { x: 0, y: -5, symbol: '↑', label: '위로' },
+  down: { x: 0, y: 5, symbol: '↓', label: '아래로' },
+};
 const matVendorId = 'soriana-20t';
 const centimetres = (value) => `${value} cm`;
 const areaText = (value) => `${(value / 10_000).toFixed(2)} m²`;
@@ -216,6 +223,9 @@ function furnitureInspector(room) {
     <div class="furniture-actions">
       <button class="secondary" type="button" data-plan-action="rotate">90° 회전</button>
       <button class="text-button danger" type="button" data-plan-action="remove-furniture">가구 제거</button>
+    </div>
+    <div class="mobile-furniture-move" role="group" aria-label="가구 위치 5cm 조정">
+      ${Object.entries(furnitureNudges).map(([key, move]) => `<button class="secondary" type="button" data-furniture-nudge="${key}" aria-label="${move.label} 5cm 이동">${move.symbol}</button>`).join('')}
     </div>${conflict}</div>`;
 }
 
@@ -244,8 +254,11 @@ function layoutPanel(scene = false) {
         <section class="plan-card drawing-card" aria-label="가구를 움직일 수 있는 평면도">
           <div class="drawing-top"><div><h3>${scene ? '3D 편집' : '배치도'}</h3><p>${scene
     ? '평면도와 가구 위치를 공유합니다.' : '가구를 끌어서 이동하세요. 방향키로도 이동할 수 있습니다.'}</p></div>
-            <button type="button" class="primary" data-plan-action="auto-furniture">${icon('desk')}자동 배치</button></div>
-          ${scene ? sceneMarkup(room) : `<div class="drawing-surface" id="drawing-surface">${floorSvg(room)}</div>`}
+            <div class="drawing-actions">
+              ${scene ? '' : `<button type="button" class="secondary mobile-plan-zoom" data-plan-action="mobile-plan-zoom" aria-pressed="${mobilePlanZoomed}" aria-controls="drawing-surface">${mobilePlanZoomed ? '맞춤 보기' : '도면 확대'}</button>`}
+              <button type="button" class="primary" data-plan-action="auto-furniture">${icon('desk')}자동 배치</button>
+            </div></div>
+          ${scene ? sceneMarkup(room) : `<div class="drawing-surface ${mobilePlanZoomed ? 'mobile-plan-zoomed' : ''}" id="drawing-surface">${floorSvg(room)}</div>`}
           <div class="plan-legend">
             ${isLibrary ? '<span><i class="legend-bare-entry"></i>신발 벗는 곳 · 매트 없음</span>' : '<span><i class="legend-door"></i>문 간섭 구역</span>'}<span><i class="legend-fixed"></i>고정 시설</span>
             ${isLibrary ? '<span><i class="legend-mat"></i>매트</span><span><i class="legend-cut"></i>재단</span><label class="mat-visibility"><input type="checkbox" id="mat-visible" ' +
@@ -480,6 +493,14 @@ function runPlanAction(action) {
     case 'designs':
       openDesigns(room);
       break;
+    case 'mobile-plan-zoom': {
+      mobilePlanZoomed = !mobilePlanZoomed;
+      byId('drawing-surface').classList.toggle('mobile-plan-zoomed', mobilePlanZoomed);
+      const button = document.querySelector('[data-plan-action="mobile-plan-zoom"]');
+      button.setAttribute('aria-pressed', mobilePlanZoomed);
+      button.textContent = mobilePlanZoomed ? '맞춤 보기' : '도면 확대';
+      break;
+    }
     case 'photo':
       showPlanPhoto();
       break;
@@ -671,6 +692,15 @@ function loadDesign(room, design) {
 function bindPlanner() {
   const workspace = byId('workspace');
   workspace.addEventListener('click', (event) => {
+    const nudge = event.target.closest('[data-furniture-nudge]');
+    if (nudge) {
+      const move = furnitureNudges[nudge.dataset.furnitureNudge];
+      const item = selectedItem();
+      if (item && move && replaceFurniture(item, { ...item, x: item.x + move.x, y: item.y + move.y })) {
+        workspace.querySelector(`[data-furniture-nudge="${nudge.dataset.furnitureNudge}"]`)?.focus({ preventScroll: true });
+      }
+      return;
+    }
     const action = event.target.closest('[data-plan-action]')?.dataset.planAction;
     if (action) runPlanAction(action);
   });

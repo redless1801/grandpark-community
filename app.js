@@ -20,6 +20,7 @@ const paths = {
   upload: '<path d="M12 16V4M8 8l4-4 4 4M4 15v5h16v-5"/>',
   download: '<path d="M12 4v12m-4-4 4 4 4-4M4 17v3h16v-3"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1"/><path d="m4 18 5-5 3 3 4-5 4 5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 1 1 4.1 2.8c-1 .5-1.2 1.1-1.2 2.1m0 3h.01"/>',
 };
 
 const libraryItems = {
@@ -28,7 +29,7 @@ const libraryItems = {
   floorchair: { label: '좌식의자', count: 6, product: 'plafarm-apple' },
   shoe: { label: '신발장', count: 1, product: 'ikea-bissa' },
   bean: { label: '빈백', count: 3, product: 'yogibo-lounger' },
-  stool: { label: '스툴', count: 3, product: 'ikea-mammut' },
+  stool: { label: '기타', count: 3, product: 'ikea-mammut' },
 };
 const studyItems = {
   power: { label: '멀티탭 내장형', count: 2, product: 'desker-four' },
@@ -49,6 +50,7 @@ let initial;
 let filter = 'all';
 let editor;
 let toastTimer;
+let mobileQuoteExpanded = false;
 
 function icon(name) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.tag}</svg>`;
@@ -73,6 +75,20 @@ function imageUrl(value) {
   return /^\/assets\/[a-z0-9-]+\.webp$/.test(value) ||
     /^data:image\/(?:jpeg|png|webp|avif);base64,[a-z0-9+/=]+$/i.test(value)
     ? value : webUrl(value);
+}
+
+function productKey(value) {
+  const url = webUrl(value);
+  if (!url) return '';
+  const { hostname, pathname, searchParams } = new URL(url);
+  if (hostname === 'link.coupang.com' && /^\/a\/[^/]+\/?$/.test(pathname)) {
+    return `${hostname}${pathname.replace(/\/$/, '')}`;
+  }
+  if (hostname === 'gaggum.co.kr' || hostname === 'www.gaggum.co.kr') {
+    const number = searchParams.get('product_no') || pathname.match(/^\/product\/[^/]+\/(\d+)\/?/)?.[1];
+    if (number) return `gaggum.co.kr/product/${number}`;
+  }
+  return url;
 }
 
 function validCategory(category) {
@@ -134,6 +150,27 @@ function notify(message) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 3600);
 }
 
+function applyCatalogUpdates(products, revision) {
+  const previous = Number.isInteger(revision) ? revision : 0;
+  for (const entry of initial.products.filter((product) => product.catalogUpdate > previous)) {
+    const existing = products.find((product) => product.id === entry.id || productKey(product.url) === productKey(entry.url));
+    if (!existing) {
+      products.push({ ...entry });
+      continue;
+    }
+    if (productKey(existing.url) === productKey(entry.url)) existing.url = entry.url;
+    if (existing.category === 'pending') existing.category = entry.category;
+    if (!existing.name || /^(쿠팡 공유 링크 \d+|link\.coupang\.com 상품 링크)$/.test(existing.name)) existing.name = entry.name;
+    if (!existing.store || existing.store === 'link.coupang.com') existing.store = entry.store;
+    if (!existing.note || existing.note.startsWith('쿠팡 상세 페이지 접근 제한')) existing.note = entry.note;
+    if (existing.price === null && entry.price !== null) {
+      existing.price = entry.price;
+      existing.date = entry.date;
+    }
+    if (!existing.image) existing.image = entry.image;
+  }
+}
+
 function normalizeState(data) {
   if (!data || data.version !== 1 || !Array.isArray(data.products) || data.products.length > 1000) {
     throw new Error('올바른 견적 백업 파일을 선택해 주세요.');
@@ -160,10 +197,7 @@ function normalizeState(data) {
       } : {}),
     };
   });
-  if (data.catalogRevision !== initial.catalogRevision && !seen.has(matVendorId)) {
-    const vendor = initial.products.find((product) => product.id === matVendorId);
-    if (vendor) result.products.push(vendor);
-  }
+  applyCatalogUpdates(result.products, data.catalogRevision);
   for (const key of Object.keys(initial.quantities)) {
     result.quantities[key] = quantity(data.quantities?.[key] ?? initial.quantities[key], initial.quantities[key]);
     const product = result.products.find((p) => p.id === data.selected?.[key] && p.category === key);
@@ -211,7 +245,7 @@ function productCard(product) {
       <p class="product-note">${esc(product.note)}</p>
     </div>
     <div class="product-footer">
-      <strong class="product-price" title="${product.date ? `가격 확인 ${product.date}` : '단가 미확인'}">${product.price === null ? '가격 확인 중' : money(product.price)}${product.price !== null && Object.hasOwn(studyItems, product.category) ? '<small> / 개</small>' : ''}</strong>
+      <strong class="product-price" title="${product.date ? `가격 확인 ${product.date}` : '단가 미확인'}">${product.price === null ? '가격 미확인' : money(product.price)}${product.price !== null && Object.hasOwn(studyItems, product.category) ? '<small> / 개</small>' : ''}</strong>
       <div class="product-actions">
         <button type="button" class="icon-button" data-edit="${id}" aria-label="${esc(product.name)} 정보 수정" title="상품 정보 수정">${icon('edit')}</button>
         <button type="button" class="select-item" data-choose="${id}" aria-pressed="${chosen}" aria-label="${esc(product.name)} 견적에 ${chosen ? '선택됨' : '선택'}">${icon(chosen ? 'check' : 'plus')}${chosen ? '선택됨' : '견적 선택'}</button>
@@ -326,12 +360,18 @@ function quotePanel() {
   const scope = scopeForQuote();
   const rows = scope === 'library' ? Object.keys(libraryItems) : [state.studyMode];
   const details = quoteDetails();
-  return `<aside class="quote" aria-label="${views[scope]} 견적 계산">
+  return `<aside class="quote ${mobileQuoteExpanded ? 'quote-expanded' : ''}" aria-label="${views[scope]} 견적 계산">
+    <button type="button" class="mobile-quote-toggle" id="mobile-quote-toggle" aria-expanded="${mobileQuoteExpanded}" aria-controls="quote-body">
+      <span>${views[scope]} 예상 견적</span><strong id="mobile-quote-total">${money(totalFor(scope))}</strong>
+      <span class="mobile-quote-action">${mobileQuoteExpanded ? '접기' : '수량 조정'}</span>${icon('chevron')}
+    </button>
+    <div id="quote-body">
     <div class="quote-head"><span class="metric-icon">${icon('total')}</span><div>
     <h2>${views[scope]} 견적</h2><p>상품 단가 × 수량</p></div></div>
     <div>${rows.map(quoteRow).join('')}</div>
     <div class="quote-total"><span>예상 합계</span><strong id="quote-total" aria-live="polite">${money(totalFor(scope))}</strong></div>
     <p id="quote-caption" class="quote-summary ${details.attention ? 'attention' : ''}">${details.text}</p>
+    </div>
   </aside>`;
 }
 
@@ -369,6 +409,7 @@ function updateQuantity(key, value) {
   const product = currentProduct(key);
   byId(`line-${key}`).textContent = quoteLinePrice(key);
   byId('quote-total').textContent = money(totalFor(scopeForQuote()));
+  byId('mobile-quote-total').textContent = money(totalFor(scopeForQuote()));
   const details = quoteDetails();
   byId('quote-caption').textContent = details.text;
   byId('quote-caption').classList.toggle('attention', details.attention);
@@ -508,7 +549,7 @@ function addProduct(event) {
   event.preventDefault();
   if (editor.fetching || editor.uploading) return;
   const url = webUrl(byId('product-url').value.trim());
-  const duplicate = state.products.find((p) => p.id !== editor.id && webUrl(p.url) === url);
+  const duplicate = state.products.find((p) => p.id !== editor.id && productKey(p.url) === productKey(url));
   if (!url || duplicate) {
     setFetchStatus(duplicate ? '이미 저장한 상품 링크입니다.' : '공개 상품 링크를 입력해 주세요.', true);
     return;
@@ -667,6 +708,14 @@ function bindEvents() {
     render();
   });
   byId('workspace').addEventListener('click', (event) => {
+    const quoteToggle = event.target.closest('#mobile-quote-toggle');
+    if (quoteToggle) {
+      mobileQuoteExpanded = !mobileQuoteExpanded;
+      quoteToggle.closest('.quote').classList.toggle('quote-expanded', mobileQuoteExpanded);
+      quoteToggle.setAttribute('aria-expanded', mobileQuoteExpanded);
+      quoteToggle.querySelector('.mobile-quote-action').textContent = mobileQuoteExpanded ? '접기' : '수량 조정';
+      return;
+    }
     const button = event.target.closest('button');
     if (!button) return;
     const { edit, step, delta, choose: chosen, filter: category, mode } = button.dataset;
@@ -735,17 +784,21 @@ function bindEvents() {
 }
 
 async function start() {
-  const response = await fetch('/seed.json');
+  const response = await fetch('/seed.json', { cache: 'no-cache' });
   if (!response.ok) throw new Error('상품 목록을 불러올 수 없습니다.');
   const entries = Object.entries({ ...libraryItems, ...studyItems });
-  initial = { version: 1, catalogRevision: 2, view: 'library', panel: 'quote', studyMode: 'power',
+  initial = { version: 1, catalogRevision: 3, view: 'library', panel: 'quote', studyMode: 'power',
     planner: createPlanner(), products: await response.json(),
     quantities: Object.fromEntries(entries.map(([key, item]) => [key, item.count])),
     selected: Object.fromEntries(entries.map(([key, item]) => [key, item.product])) };
   state = structuredClone(initial);
   try {
     const saved = localStorage.getItem(storageKey);
-    if (saved) state = normalizeState(JSON.parse(saved));
+    if (saved) {
+      const previous = JSON.parse(saved);
+      state = normalizeState(previous);
+      if ((previous.catalogRevision ?? 0) < initial.catalogRevision) save();
+    }
   } catch {
     notify('브라우저 저장본을 읽을 수 없어 초기 조사 목록을 표시합니다.');
   }
@@ -762,6 +815,7 @@ async function start() {
   bindEvents();
   bindPlanner();
   bindRoomScene();
+  bindGuide();
   render();
 }
 
