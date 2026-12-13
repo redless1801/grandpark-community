@@ -7,10 +7,10 @@ const floorPlans = {
     fixed: [
       { x: 0, y: 0, w: 49, h: 60, text: '기둥', type: 'column' },
       { x: 310, y: 0, w: 170, h: 80, text: '기둥', type: 'column' },
-      { x: 0, y: 480, w: 235, h: 40, text: '고정 책장', type: 'shelf' },
+      { x: 0, y: 480, w: 235, h: 40, text: '고정 책장', type: 'shelf', surface: 'shelf-west', bays: 3 },
       { x: 235, y: 480, w: 535, h: 40, text: '기둥', type: 'column' },
-      { x: 770, y: 480, w: 360, h: 40, text: '고정 책장', type: 'shelf' },
-      { x: 1130, y: 0, w: 50, h: 520, text: '고정 의자', type: 'bench', vertical: true },
+      { x: 770, y: 480, w: 360, h: 40, text: '고정 책장', type: 'shelf', surface: 'shelf-east', bays: 4 },
+      { x: 1130, y: 0, w: 50, h: 520, text: '고정 의자', type: 'bench', surface: 'bench', vertical: true },
     ],
     window: { x: 0, y: 63, w: 8, h: 415, text: '유리창', vertical: true },
     access: { x: 690, y: 100, w: 85, h: 315 },
@@ -39,7 +39,44 @@ const furnitureTypes = {
 const standaloneFurniture = {
   'coat-stand': { label: '스탠드 옷걸이', material: 'metal', color: '#555961', height: 165, w: 44, d: 44 },
   doll: { label: '인형', material: 'fabric', color: '#d3ac86', height: 34, w: 28, d: 24 },
+  'book-stack': { label: '책 더미', material: 'plastic', color: '#768e82', height: 12, w: 25, d: 19 },
+  'storage-box': { label: '수납 바구니', material: 'wood', color: '#bf9a70', height: 21, w: 30, d: 25 },
 };
+
+const fixedFurnitureDimensions = {
+  shelf: { height: 237, levels: 5, start: 10, topInset: 13, board: 4.1, divider: 5, back: 3.6 },
+  bench: { seat: 51.5, cushion: 10, back: 10.6 },
+};
+
+function shelfBoardY(shelf, index) {
+  return shelf.start + index * (shelf.height - shelf.topInset) / shelf.levels;
+}
+
+const roomSurfaces = Object.fromEntries(Object.entries(floorPlans).map(([room, floor]) => {
+  const surfaces = floor.fixed.flatMap((fixture) => {
+    const { x, y, w, h, surface, bays } = fixture;
+    if (!surface) return [];
+    if (fixture.type === 'bench') {
+      const bench = fixedFurnitureDimensions.bench;
+      return [{ id: surface, label: '고정 벤치 위', lift: bench.seat, maxHeight: 65, side: 'east', viewpoint: 'bench',
+        regions: [{ x, y, w: Math.floor(w - bench.back), h }] }];
+    }
+    const shelf = fixedFurnitureDimensions.shelf;
+    const bayWidth = (w - shelf.divider) / bays;
+    const regions = Array.from({ length: bays }, (_, index) => {
+      const left = Math.ceil(x + shelf.divider + index * bayWidth);
+      const right = Math.floor(x + (index + 1) * bayWidth);
+      return { x: left, y, w: right - left, h: Math.floor(h - shelf.back) };
+    });
+    return Array.from({ length: shelf.levels }, (_, index) => ({
+      id: `${surface}-${index + 1}`, label: `${surface === 'shelf-west' ? '왼쪽' : '오른쪽'} 고정 책장 · 아래에서 ${index + 1}단`,
+      lift: shelfBoardY(shelf, index) + shelf.board / 2,
+      maxHeight: (shelf.height - shelf.topInset) / shelf.levels - shelf.board,
+      regions, side: 'south', viewpoint: surface,
+    }));
+  });
+  return [room, Object.fromEntries(surfaces.map((surface) => [surface.id, surface]))];
+}));
 
 const furnitureFinishes = {
   white: { label: '흰색', color: '#f4f2ed' },
@@ -127,6 +164,7 @@ function normalizeFurniture(room, items) {
     const normalized = { id: item.id, kind: item.kind, x, y, w, h, rotation };
     if (typeof item.productId === 'string') normalized.productId = item.productId.slice(0, 100);
     if (item.kind === 'stool' && Object.hasOwn(standaloneFurniture, item.variant)) normalized.variant = item.variant;
+    if (item.kind === 'stool' && Object.hasOwn(roomSurfaces[room], item.surface)) normalized.surface = item.surface;
     if (Object.hasOwn(furnitureFinishes, item.finish)) normalized.finish = item.finish;
     const finishColor = furnitureHex(item.finishColor);
     if (finishColor) normalized.finishColor = finishColor;
@@ -294,7 +332,13 @@ function purchaseQuantity(mat) {
   return mat.purchase ?? matPlan(mat).count;
 }
 
-function furnitureFits(room, item, items, mat, keepAccess = false) {
+function furnitureFitsSurface(room, item, mat, keepAccess = false) {
+  if (item.surface) {
+    const surface = roomSurfaces[room][item.surface];
+    if (!surface || item.kind !== 'stool') return false;
+    return surface.regions.some((region) => item.x >= region.x && item.y >= region.y &&
+      item.x + item.w <= region.x + region.w && item.y + item.h <= region.y + region.h);
+  }
   const floor = floorPlans[room];
   if (item.x < 0 || item.y < 0 || item.x + item.w > floor.width || item.y + item.h > floor.depth) return false;
   if (floor.fixed.some((fixture) => rectangleIntersection(item, fixture))) return false;
@@ -302,7 +346,60 @@ function furnitureFits(room, item, items, mat, keepAccess = false) {
   const cutout = doorMatCutout(room, doors);
   if (cutout ? rectangleIntersection(item, cutout) : doors.some((door) => swingArea(item, door) > .0001)) return false;
   if (keepAccess && floor.access && rectangleIntersection(item, floor.access)) return false;
-  return !items.some((other) => other.id !== item.id && rectangleIntersection(other, item));
+  return true;
+}
+
+function furnitureOverlaps(a, b) {
+  return a.id !== b.id && (a.surface || '') === (b.surface || '') && rectangleIntersection(a, b);
+}
+
+function furnitureFits(room, item, items, mat, keepAccess = false) {
+  return furnitureFitsSurface(room, item, mat, keepAccess) && !items.some((other) => furnitureOverlaps(other, item));
+}
+
+function resizeFurniture(room, next, items, mat) {
+  if (!furnitureFitsSurface(room, next, mat)) return null;
+  let draft = items.map((item) => item.id === next.id ? next : item);
+  const directions = [
+    { pos: 'x', size: 'w', sign: 1 }, { pos: 'x', size: 'w', sign: -1 },
+    { pos: 'y', size: 'h', sign: 1 }, { pos: 'y', size: 'h', sign: -1 },
+  ];
+  const outside = (item, obstacle, { pos, size, sign }) => sign > 0
+    ? obstacle[pos] + obstacle[size] : obstacle[pos] - item[size];
+  function push(trial, blocker, item, direction, protectedIds) {
+    if (protectedIds.has(item.id)) return false;
+    const { pos } = direction;
+    const moved = { ...item, [pos]: outside(item, blocker, direction) };
+    if (!furnitureFitsSurface(room, moved, mat)) return false;
+    trial.set(item.id, moved);
+    protectedIds.add(item.id);
+    const { sign } = direction;
+    const collisions = [...trial.values()].filter((other) => furnitureOverlaps(other, moved))
+      .sort((a, b) => sign * (a[pos] - b[pos]));
+    for (const other of collisions) {
+      const current = trial.get(other.id);
+      if (furnitureOverlaps(current, moved) && !push(trial, moved, current, direction, protectedIds)) return false;
+    }
+    protectedIds.delete(item.id);
+    return true;
+  }
+  for (const original of items) {
+    const item = draft.find(({ id }) => id === original.id);
+    if (!furnitureOverlaps(item, next)) continue;
+    const ordered = [...directions].sort((a, b) => Math.abs(outside(item, next, a) - item[a.pos]) -
+      Math.abs(outside(item, next, b) - item[b.pos]));
+    let moved = null;
+    for (const direction of ordered) {
+      const trial = new Map(draft.map((entry) => [entry.id, entry]));
+      if (push(trial, next, item, direction, new Set([next.id]))) {
+        moved = [...trial.values()];
+        break;
+      }
+    }
+    if (!moved) return null;
+    draft = moved;
+  }
+  return draft;
 }
 
 function bestPosition(room, item, items, mat, preferred, avoidAccess, region = null) {

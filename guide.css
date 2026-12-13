@@ -12,6 +12,7 @@
 #guide-title { margin: 2px 0 5px; font-size: 17px; letter-spacing: -.04em; }
 #guide-title:focus { outline: none; }
 #guide-description { margin: 0 0 11px; font-size: 13px; color: #455148; line-height: 1.6; }
+#guide-card > small { display: block; margin-bottom: 10px; }
 .guide-card-actions button { min-height: 36px; }
 .mobile-quote-toggle, .mobile-plan-zoom, .mobile-furniture-move { display: none; }
 @media (max-width: 690px) {
@@ -64,11 +65,11 @@
   #toast { bottom: calc(68px + env(safe-area-inset-bottom)); }
   .drawing-surface .floor-svg { min-width: 0; }
   .drawing-surface.mobile-plan-zoomed .floor-svg { min-width: 545px; }
-  .drawing-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex: none; }
+  .drawing-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex: none; max-width: 62%; }
   .mobile-plan-zoom { display: inline-flex; min-height: 44px; padding-inline: 7px; font-size: 11px; }
   .mobile-furniture-move { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
   .mobile-furniture-move button { width: 44px; min-height: 44px; padding: 0; font-size: 15px; }
-  .drawing-top .primary, .scene-camera-tools button, .furniture-tools button, .furniture-actions .secondary { min-height: 44px; }
+  .drawing-top button, .scene-camera-tools button, .furniture-tools button, .furniture-actions .secondary { min-height: 44px; }
   .furniture-tools select, .scene-view-label select, .plan-field input, .plan-field select { min-height: 44px; font-size: 16px; }
   #product-form input:not([type=file]), #product-form select, #product-form textarea { font-size: 16px; }
 }

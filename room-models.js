@@ -112,28 +112,30 @@ function windows(group, side, start, end, w, d, palette, withBlinds) {
   for (const y of [.046, 1.02, 2.42]) panel((start + end) / 2, y, end - start, .049, .076, palette.frame);
 }
 
-function shelves(group, fixture, palette) {
+function shelves(group, fixture, palette, shelf) {
   const x = metres(fixture.x);
   const z = metres(fixture.y);
   const w = metres(fixture.w);
   const d = metres(fixture.h);
-  const height = 2.37;
-  const bays = w > 3 ? 4 : 3;
-  addBox(group, palette.wood, x + w / 2, height / 2, z + d - .018, w, height, .036);
-  const levels = 5;
+  const height = metres(shelf.height);
+  const { bays } = fixture;
+  const { levels } = shelf;
+  const back = metres(shelf.back);
+  const thickness = metres(shelf.divider);
+  addBox(group, palette.wood, x + w / 2, height / 2, z + d - back / 2, w, height, back);
   for (let col = 0; col <= bays; col++) {
-    const divider = x + .025 + col * (w - .05) / bays;
-    addBox(group, palette.wood, divider, height / 2, z + d / 2, .05, height, d);
+    const divider = x + thickness / 2 + col * (w - thickness) / bays;
+    addBox(group, palette.wood, divider, height / 2, z + d / 2, thickness, height, d);
   }
   for (let row = 0; row <= levels; row++) {
-    const y = .1 + row * (height - .13) / levels;
-    addBox(group, palette.wood, x + w / 2, y, z + d / 2, w, .041, d);
+    const y = metres(shelf.start + row * (shelf.height - shelf.topInset) / levels);
+    addBox(group, palette.wood, x + w / 2, y, z + d / 2, w, metres(shelf.board), d);
     addBox(group, palette.edge, x + w / 2, y, z + .009, w, .031, .022);
   }
   addBox(group, palette.wood, x + w / 2, .06, z + d / 2, w, .12, d);
 }
 
-function bench(group, fixture, palette) {
+function bench(group, fixture, palette, dimensions) {
   const x = metres(fixture.x);
   const z = metres(fixture.y);
   const w = metres(fixture.w);
@@ -142,8 +144,9 @@ function bench(group, fixture, palette) {
   addBox(group, palette.wood, x + w - .023, 1.65, z + d / 2, .047, 1.8, d);
   for (let i = 0; i < 4; i++) {
     const center = z + (i + .5) * d / 4;
-    addBox(group, palette.sofa, x + w / 2, .465, center, w, .10, d / 4 - .012);
-    addBox(group, palette.sofaBack, x + w - .056, .745, center, .10, .48, d / 4 - .012);
+    addBox(group, palette.sofa, x + w / 2, metres(dimensions.seat - dimensions.cushion / 2), center,
+      w, metres(dimensions.cushion), d / 4 - .012);
+    addBox(group, palette.sofaBack, x + w - metres(dimensions.back - 5), .745, center, .10, .48, d / 4 - .012);
   }
   for (const offset of [d * .3, d * .72]) {
     const px = x + .12;
@@ -177,7 +180,7 @@ function doorFrame(group, side, doors, w, d, pallet, doorColor) {
   });
 }
 
-export function buildRoom(scene, room, floor, doors) {
+export function buildRoom(scene, room, floor, doors, fixedDimensions) {
   const w = metres(floor.width);
   const d = metres(floor.depth);
   const palette = materials();
@@ -210,9 +213,9 @@ export function buildRoom(scene, room, floor, doors) {
   for (const fixture of floor.fixed) {
     const { x, y, w: width, h: depth, type } = fixture;
     if (type === 'shelf') {
-      shelves(sides.south, fixture, palette);
+      shelves(sides.south, fixture, palette, fixedDimensions.shelf);
     } else if (type === 'bench') {
-      bench(sides.east, fixture, palette);
+      bench(sides.east, fixture, palette, fixedDimensions.bench);
     } else if (room === 'library' && y === 480) {
       const center = metres(x + width / 2);
       addBox(sides.south, palette.wall, center, wallHeight / 2, metres(y + depth / 2), metres(width), wallHeight, metres(depth));
@@ -565,6 +568,24 @@ function stool(parent, w, d, type, palette, model, finish) {
     case 'doll':
       doll(parent, w, d, height, surface, model.dollEars);
       break;
+    case 'book-stack': {
+      const pages = solid('#ded6bf');
+      for (let index = 0; index < 3; index++) {
+        const center = height * (index + .5) / 3;
+        addBox(parent, surface, 0, center, 0, w * (1 - index * .06), height / 3, d * (1 - index * .08));
+        addBox(parent, pages, 0, center, -d * (.485 - index * .04), w * (.92 - index * .06), height * .23, d * .035);
+      }
+      break;
+    }
+    case 'storage-box': {
+      const edge = Math.min(w, d, height) * .09;
+      addBox(parent, surface, 0, edge / 2, 0, w, edge, d);
+      for (const side of [-1, 1]) {
+        addBox(parent, surface, side * (w - edge) / 2, height / 2, 0, edge, height, d);
+        addBox(parent, surface, 0, height / 2, side * (d - edge) / 2, w - 2 * edge, height, edge);
+      }
+      break;
+    }
     case 'animal':
       animalStool(parent, w, d, height, surface, legs, model.material === 'fleece');
       break;

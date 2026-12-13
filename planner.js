@@ -190,6 +190,32 @@ function placedModel(item, model) {
   };
 }
 
+function furnitureHeight(item) {
+  return placedModel(item, productModel(furnitureProduct(item), item.kind)).height ?? 31;
+}
+
+function furnitureSurfaceName(room, item) {
+  return roomSurfaces[room][item.surface]?.label || '';
+}
+
+function positionOnSurface(room, item, surfaceId) {
+  const mat = state.planner.mat;
+  const items = plannerItems();
+  const draft = { ...item };
+  if (!surfaceId) {
+    delete draft.surface;
+    return bestPosition(room, draft, items, mat, [item.x + item.w / 2, item.y + item.h / 2], false);
+  }
+  const surface = roomSurfaces[room][surfaceId];
+  if (!surface || item.kind !== 'stool' || furnitureHeight(item) > surface.maxHeight) return null;
+  draft.surface = surfaceId;
+  for (const region of surface.regions) {
+    const next = bestPosition(room, draft, items, mat, [region.x + region.w / 2, region.y + region.h / 2], false, region);
+    if (next) return next;
+  }
+  return null;
+}
+
 function furnitureDraft(kind, product) {
   const { w, h, shape, seats } = productModel(product, kind);
   return { kind, productId: product?.id || '', w, h, shape, seats };
@@ -328,14 +354,15 @@ function furnitureSvg(item, room, allItems, mat) {
   const ellipse = isTable(item.kind) && (model.tableShape === 'round' || (!model.tableShape && model.shape === 'oval'));
   const shape = ellipse ? `<ellipse cx="${item.w / 2}" cy="${item.h / 2}" rx="${item.w / 2}" ry="${item.h / 2}"`
     : `<rect width="${item.w}" height="${item.h}" rx="${type.round ? width * .35 : isTable(item.kind) && model.tableShape === 'rectangle' ? 0 : 5}"`;
-  const accessible = esc(`${furnitureLabel(item)}, ${centimetres(item.w)} × ${centimetres(item.h)}, 왼쪽 ${item.x} cm, 위쪽 ${item.y} cm`);
-  const short = model.shape === 'coat-stand' ? '옷걸이' : model.shape === 'doll' ? '인형' : type.short;
+  const surface = furnitureSurfaceName(room, item);
+  const accessible = esc([`${furnitureLabel(item)}, ${centimetres(item.w)} × ${centimetres(item.h)}, 왼쪽 ${item.x} cm, 위쪽 ${item.y} cm`, surface].filter(Boolean).join(', '));
+  const short = model.shape === 'coat-stand' ? '옷걸이' : model.shape === 'doll' ? '인형' : standaloneFurniture[item.variant]?.label || type.short;
   return `<g class="placed-item ${selected ? 'is-current' : ''} ${invalid ? 'collision' : ''}"
-    data-furniture="${esc(item.id)}" transform="translate(${item.x} ${item.y})"
+    data-furniture="${esc(item.id)}" ${surface ? `data-elevated="${esc(item.surface)}"` : ''} transform="translate(${item.x} ${item.y})"
     tabindex="0" role="button" aria-pressed="${selected}" aria-label="${accessible}">
     <title>${accessible}</title>
     ${shape} class="furniture-footprint" fill="${color}"/>
-    ${item.kind === 'shoe' || model.shape === 'doll' || (item.w >= 31 && item.h >= 30) ? svgLabel(short, item.w / 2, item.h / 2, Math.min(font, item.w / (short.length + .18)), dark && !invalid ? 'light-furniture-label' : '') : ''}
+    ${item.kind === 'shoe' || item.variant || model.shape === 'doll' || (item.w >= 31 && item.h >= 30) ? svgLabel(short, item.w / 2, item.h / 2, Math.min(font, item.w / (short.length + .18)), dark && !invalid ? 'light-furniture-label' : '') : ''}
     </g>`;
 }
 
@@ -343,6 +370,9 @@ function floorSvg(room) {
   const floor = floorPlans[room];
   const mat = state.planner.mat;
   const items = plannerItems();
+  const selected = selectedFurniture[room];
+  const elevation = (item) => item.id === selected && item.surface ? 300 : roomSurfaces[room][item.surface]?.lift || 0;
+  const ordered = [...items].sort((a, b) => elevation(a) - elevation(b));
   const factor = room === 'library' ? 1 : .62;
   const margin = 70 * factor;
   const doors = roomDoors(room, mat);
@@ -385,7 +415,7 @@ function floorSvg(room) {
       ${floor.board ? fixtureSvg({ ...floor.board, type: 'board' }, factor).replace('fixture-label', 'board-label') : ''}
       ${svgLabel(isLibrary ? '양개문' : '출입문', isLibrary ? libraryDoorCenter : hinge.x + hinge.leaf / 2, isLibrary ? -15 : floor.depth - 12, 21 * factor, 'door-label')}
       ${dimensionsSvg(room)}
-      <g id="furniture-layer">${items.map((item) => furnitureSvg(item, room, items, mat)).join('')}</g>
+      <g id="furniture-layer">${ordered.map((item) => furnitureSvg(item, room, items, mat)).join('')}</g>
     </svg>`;
 }
 
@@ -526,10 +556,17 @@ function furnitureInspector(room) {
   const color = appearance.finish?.color || appearance.color || furnitureTypes[item.kind].color;
   const round = item.tableShape === 'round';
   const cabinet = item.kind === 'shoe';
+  const surfaces = Object.values(roomSurfaces[room]);
+  const canUseSurface = item.kind === 'stool' && (item.surface || surfaces.some((surface) => furnitureHeight(item) <= surface.maxHeight));
   const options = state.products.filter((candidate) => productKind(candidate) === item.kind);
   const conflict = furnitureFits(room, item, plannerItems(), state.planner.mat) ? '' : '<p class="plan-warning plan-note">이 가구가 문 또는 다른 가구와 간섭합니다. 위치를 조정하세요.</p>';
   return `<div class="furniture-inspector">
     <div class="inspector-title"><strong>${esc(furnitureLabel(item, product))}</strong><span>왼쪽 ${item.x} cm · 위쪽 ${item.y} cm</span></div>
+    ${canUseSurface ? `<label class="plan-field">배치 위치
+      <select id="furniture-surface"><option value="">바닥</option>
+        ${surfaces.map((surface) => `<option value="${surface.id}" ${item.surface === surface.id ? 'selected' : ''}
+          ${item.surface !== surface.id && furnitureHeight(item) > surface.maxHeight ? 'disabled' : ''}>${surface.label}</option>`).join('')}
+      </select></label>` : ''}
     ${options.length ? `<label class="plan-field">배치 상품
       <select id="furniture-product"><option value="">기본 ${label} 모델</option>
         ${options.map((option) => `<option value="${esc(option.id)}" ${product?.id === option.id ? 'selected' : ''}>${esc(option.name)}</option>`).join('')}
@@ -598,12 +635,14 @@ function layoutPanel(scene = false) {
       <div class="plan-left">
         <section class="plan-card drawing-card" aria-label="가구를 움직일 수 있는 평면도">
           <div class="drawing-top"><div><h3>${scene ? '3D 편집' : '배치도'}</h3><p>${scene
-    ? '평면도와 가구 위치를 공유합니다.' : '가구를 끌어서 이동하세요. 방향키로도 이동할 수 있습니다.'}</p></div>
+    ? '3D 화면을 선택한 뒤 방향키로 시점을 이동하세요.' : '가구를 끌어서 이동하세요. 방향키로도 이동할 수 있습니다.'}</p></div>
             <div class="drawing-actions">
               ${scene ? '' : `<button type="button" class="secondary mobile-plan-zoom" data-plan-action="mobile-plan-zoom" aria-pressed="${mobilePlanZoomed}" aria-controls="drawing-surface">${mobilePlanZoomed ? '맞춤 보기' : '도면 확대'}</button>`}
+              <button type="button" class="secondary" data-plan-action="capture">${icon('image')}캡처 저장</button>
               <button type="button" class="primary" data-plan-action="auto-furniture">${icon('desk')}자동 배치</button>
             </div></div>
-          ${scene ? sceneMarkup(room) : `<div class="drawing-surface ${mobilePlanZoomed ? 'mobile-plan-zoomed' : ''}" id="drawing-surface">${floorSvg(room)}</div>`}
+          ${scene ? sceneMarkup(room) : `<div class="drawing-surface ${mobilePlanZoomed ? 'mobile-plan-zoomed' : ''}" id="drawing-surface">${floorSvg(room)}</div>
+          <label class="scene-view-label plan-furniture-picker">가구 선택 <select id="plan-furniture">${placedFurnitureOptions(room)}</select></label>`}
           <div class="plan-legend">
             ${isLibrary ? '<span><i class="legend-bare-entry"></i>신발 벗는 곳 · 매트 없음</span>' : '<span><i class="legend-door"></i>문 간섭 구역</span>'}<span><i class="legend-fixed"></i>고정 시설</span>
             ${isLibrary ? '<span><i class="legend-mat"></i>매트</span><span><i class="legend-cut"></i>재단</span><label class="mat-visibility"><input type="checkbox" id="mat-visible" ' +
@@ -639,6 +678,8 @@ function redrawFloor({ inspector = true } = {}) {
   const drawing = byId('drawing-surface');
   if (drawing) drawing.innerHTML = floorSvg(room);
   else refreshRoomScene();
+  const picker = byId('plan-furniture');
+  if (picker) picker.innerHTML = placedFurnitureOptions(room);
   if (inspector && byId('furniture-inspector')) byId('furniture-inspector').innerHTML = furnitureInspector(room);
   if (byId('furniture-count')) byId('furniture-count').textContent = furnitureCount(room);
 }
@@ -664,21 +705,30 @@ function selectedItem() {
   return plannerItems().find((item) => item.id === selectedFurniture[state.view]);
 }
 
-function replaceFurniture(item, next, refocus = false) {
+function replaceFurniture(item, next, refocus = false, pushNeighbors = false) {
   const items = plannerItems();
-  const moved = ['x', 'y', 'w', 'h'].some((key) => item[key] !== next[key]);
-  if (moved && !furnitureFits(state.view, next, items, state.planner.mat)) {
+  const room = state.view;
+  const moved = ['x', 'y', 'w', 'h', 'surface'].some((key) => item[key] !== next[key]);
+  if (next.surface && furnitureHeight(next) > roomSurfaces[room][next.surface].maxHeight) {
+    notify('이 소품은 선택한 위치의 높이를 넘습니다.');
+    return false;
+  }
+  if (!items.includes(item)) return false;
+  const updated = moved && pushNeighbors
+    ? resizeFurniture(room, next, items, state.planner.mat)
+    : items.map((entry) => entry === item ? next : entry);
+  if (!updated || (moved && !furnitureFits(room, next, updated, state.planner.mat))) {
     notify('벽, 문 개폐 범위, 고정 시설 또는 다른 가구와 겹칩니다.');
     return false;
   }
-  const index = items.indexOf(item);
-  if (index === -1) return false;
-  items[index] = next;
+  state.planner.rooms[room] = updated;
   if (!save()) {
-    items[index] = item;
+    state.planner.rooms[room] = items;
     return false;
   }
   redrawFloor();
+  const pushed = updated.filter((entry, index) => entry !== next && entry !== items[index]).length;
+  if (pushed) notify(`주변 가구 ${pushed}개를 옆으로 옮겼습니다.`);
   if (refocus) furnitureNode(item.id)?.focus({ preventScroll: true });
   return true;
 }
@@ -707,6 +757,7 @@ function startFurnitureDrag(event) {
   node.classList.add('is-current');
   node.setAttribute('aria-pressed', 'true');
   byId('furniture-inspector').innerHTML = furnitureInspector(room);
+  byId('plan-furniture').value = item.id;
   svg.setPointerCapture(event.pointerId);
   furnitureDrag = { room, item, node, svg, pointer: event.pointerId, relX: point.x - item.x, relY: point.y - item.y };
 }
@@ -841,11 +892,71 @@ async function attachRoomPhotos(files) {
   }
 }
 
+async function capturePlan(room) {
+  const scene = state.panel === 'scene';
+  const capture = document.createElement('canvas');
+  const context = capture.getContext('2d');
+  try {
+    if (scene) {
+      if (!currentRoomScene) {
+        notify('3D 화면이 열린 뒤 캡처할 수 있습니다.');
+        return;
+      }
+      const { canvas } = currentRoomScene;
+      capture.width = canvas.width;
+      capture.height = canvas.height;
+      const background = context.createRadialGradient(capture.width * .43, capture.height * .28, 0,
+        capture.width * .43, capture.height * .28, Math.max(capture.width, capture.height) * .7);
+      background.addColorStop(0, '#f8faf4');
+      background.addColorStop(.6, '#e7ede5');
+      background.addColorStop(1, '#dce6df');
+      context.fillStyle = background;
+      context.fillRect(0, 0, capture.width, capture.height);
+      currentRoomScene.draw();
+      context.drawImage(canvas, 0, 0);
+    } else {
+      const floor = byId('floor-svg');
+      const svg = floor.cloneNode(true);
+      const { width, height } = floor.viewBox.baseVal;
+      capture.width = 1800;
+      capture.height = Math.round(capture.width * height / width);
+      svg.setAttribute('width', capture.width);
+      svg.setAttribute('height', capture.height);
+      const css = Array.from(document.styleSheets).find((sheet) => sheet.href && new URL(sheet.href).pathname === '/planner.css');
+      const style = document.createElementNS(svg.namespaceURI, 'style');
+      style.textContent = Array.from(css.cssRules).filter((rule) =>
+        rule.selectorText && svg.querySelector(rule.selectorText)).map((rule) => rule.cssText).join('\n');
+      svg.style.fontFamily = getComputedStyle(floor).fontFamily;
+      svg.prepend(style);
+      const source = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(source);
+      try {
+        const picture = new Image();
+        picture.src = url;
+        await picture.decode();
+        context.fillStyle = '#f4f6ef';
+        context.fillRect(0, 0, capture.width, capture.height);
+        context.drawImage(picture, 0, 0);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+    const png = await new Promise((resolve) => capture.toBlob(resolve, 'image/png'));
+    if (!png) throw new Error('PNG');
+    downloadFile(png, `롯데캐슬그랑파르크-${views[room]}-${scene ? '3D배치' : '평면도'}-${today()}.png`);
+  } catch {
+    notify('이미지를 저장하지 못했습니다. 배치 화면에서 다시 시도하세요.');
+  }
+}
+
 function runPlanAction(action) {
   const room = state.view;
   const mat = state.planner.mat;
   const items = plannerItems();
   switch (action) {
+    case 'capture':
+      capturePlan(room);
+      break;
     case 'designs':
       openDesigns(room);
       break;
@@ -864,9 +975,9 @@ function runPlanAction(action) {
       showRoomPhotos();
       break;
     case 'auto-furniture': {
-      const result = generateFurniture(room, matchFurniture(room), mat);
+      const result = generateFurniture(room, matchFurniture(room), mat, { existing: items.filter((item) => item.surface) });
       if (!result.items.length && !result.unplaced && !items.length) return;
-      if (items.length && !confirm('현재 가구 배치를 구매 견적 수량으로 다시 배치할까요?')) return;
+      if (items.length && !confirm('바닥 가구를 구매 견적 수량에 맞춰 다시 배치할까요?')) return;
       state.planner.rooms[room] = result.items;
       selectedFurniture[room] = '';
       save();
@@ -1116,6 +1227,24 @@ function bindPlanner() {
   });
   workspace.addEventListener('change', (event) => {
     const input = event.target;
+    if (input.id === 'plan-furniture') {
+      selectedFurniture[state.view] = input.value;
+      redrawFloor();
+      return;
+    }
+    if (input.id === 'furniture-surface') {
+      const item = selectedItem();
+      if (!item) return;
+      const next = positionOnSurface(state.view, item, input.value);
+      if (!next) notify('이 소품을 올려둘 공간이 부족합니다.');
+      if (!next || !replaceFurniture(item, next)) {
+        input.value = item.surface || '';
+      } else if (next.surface && currentRoomScene) {
+        currentRoomScene.setViewpoint(roomSurfaces[state.view][next.surface].viewpoint);
+      }
+      byId('furniture-surface')?.focus({ preventScroll: true });
+      return;
+    }
     if (['furniture-product', 'furniture-shape', 'furniture-finish'].includes(input.id)) {
       const item = selectedItem();
       if (item) {
@@ -1184,7 +1313,7 @@ function bindPlanner() {
       }
       next.cabinetTiers = Number(byId('furniture-tiers').value);
     }
-    if (replaceFurniture(item, next)) byId('furniture-size')?.querySelector('button[type="submit"]')?.focus({ preventScroll: true });
+    if (replaceFurniture(item, next, false, true)) byId('furniture-size')?.querySelector('button[type="submit"]')?.focus({ preventScroll: true });
   });
   workspace.addEventListener('keydown', (event) => {
     if (event.target.id === 'furniture-color-plane') {

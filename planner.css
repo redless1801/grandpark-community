@@ -20,6 +20,8 @@
 .plan-card-title, .drawing-top { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
 .drawing-top { margin-bottom: 10px; }
 .drawing-top .primary { min-height: 34px; padding-inline: 10px; }
+.drawing-top .secondary { min-height: 34px; padding-inline: 8px; }
+.plan-furniture-picker { margin-top: 8px; }
 .drawing-surface { border: 1px solid #e8ece3; background: #f4f6ef; border-radius: 8px; overflow: auto; scrollbar-color: #b0bfaa #eff2e9; }
 .floor-svg { display: block; width: 100%; height: auto; min-width: 520px; max-height: 550px; }
 .plan-study .floor-svg { min-width: 400px; }
@@ -48,6 +50,7 @@
 .door-label { fill: #815044; }
 .placed-item { cursor: grab; touch-action: none; color: #3e473d; outline: none; }
 .furniture-footprint { stroke: #675d49; stroke-width: .85; vector-effect: non-scaling-stroke; }
+.placed-item[data-elevated] .furniture-footprint { stroke: #3f6555; stroke-dasharray: 3 1.5; }
 .placed-item text { fill: #383e34; font-weight: 700; pointer-events: none; }
 .placed-item .light-furniture-label { fill: #fff; }
 .placed-item:hover .furniture-footprint, .placed-item:focus-visible .furniture-footprint, .placed-item.is-current .furniture-footprint { stroke: #284d35; stroke-width: 2.5; }
