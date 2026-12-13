@@ -105,7 +105,7 @@ function quoteHtmlDetails(product) {
     ['옵션·배송 메모', product.note], ['가격 확인일', product.date],
   ].filter(([, value]) => value).map(([label, value]) =>
     `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`);
-  if (url) fields.push(`<div><dt>구매 링크</dt><dd><a href="${esc(url)}" rel="noreferrer">${esc(url)}</a></dd></div>`);
+  if (url) fields.push(`<div><dt>구매 링크</dt><dd><a href="${esc(url)}" rel="noreferrer">상품 페이지 열기</a></dd></div>`);
   return fields.length ? `<dl>${fields.join('')}</dl>` : '';
 }
 
@@ -121,12 +121,12 @@ function quoteHtml(report) {
           ${group.items.map((line) => {
             const { product, room, category, count, installation } = line;
             const details = report.details ? quoteHtmlDetails(product) : '';
-            return `<tbody><tr>
+            return `<tbody><tr class="item">
               <th scope="row"><small>${esc(room)} · ${esc(category)}</small>${esc(product.name)}</th>
-              <td>${koreanNumber.format(count)}</td>
-              <td>${product.price == null ? '미확인' : money(product.price)}</td>
-              <td>${installation ? money(installation) : '—'}</td>
-              <td>${quoteLinePrice(line)}</td>
+              <td><span class="mobile-label" aria-hidden="true">수량</span>${koreanNumber.format(count)}</td>
+              <td><span class="mobile-label" aria-hidden="true">단가</span>${product.price == null ? '미확인' : money(product.price)}</td>
+              <td><span class="mobile-label" aria-hidden="true">시공비</span>${installation ? money(installation) : '—'}</td>
+              <td><span class="mobile-label" aria-hidden="true">소계</span>${quoteLinePrice(line)}</td>
             </tr>${details ? `<tr><td colspan="5">${details}</td></tr>` : ''}</tbody>`;
           }).join('')}
         </table>
@@ -166,13 +166,24 @@ function quoteHtml(report) {
     dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
     a { color: #245c83; }
     footer { margin-top: 24px; color: #536559; font-size: 13px; }
-    @media (max-width: 480px) { table { min-width: 315px; font-size: 12px; } }
+    .mobile-label { display: none; }
+    @media screen and (max-width: 520px) {
+      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table, tbody, tr, td[colspan] { display: block; }
+      .item { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 12px; gap: 3px 10px; }
+      .item th { grid-column: 1 / -1; padding: 0 0 4px; }
+      .item td { display: flex; justify-content: space-between; gap: 3px; padding: 1px 0; font-size: 13px; }
+      .mobile-label { display: inline; color: #536559; }
+      td[colspan] { padding: 0 12px 8px; }
+      dl { font-size: 13px; }
+    }
     @media print {
       body { background: white; }
       main { padding: 0; }
       .table-scroll { overflow: visible; }
       h2 { break-after: avoid; }
       tbody { break-inside: avoid; }
+      a::after { content: " (" attr(href) ")"; overflow-wrap: anywhere; }
     }
   </style>
 </head>
