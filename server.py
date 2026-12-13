@@ -326,6 +326,13 @@ if __name__ == "__main__":
         shared_board = SharedBoard.from_env()
     except ValueError as exc:
         parser.error(str(exc))
+    if shared_board:
+        try:
+            shared_board.read(include_snapshot=False)
+        except (OSError, ValueError):
+            print("Shared storage check failed; check the project URL, server key, and Supabase schema.", flush=True)
+        else:
+            print("Supabase shared storage connected.", flush=True)
     with ThreadingHTTPServer((args.host, args.port), AppHandler) as server:
         server.local_package = args.local_package
         server.shared_board = shared_board

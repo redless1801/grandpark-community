@@ -22,6 +22,5 @@ begin
 end;
 $$;
 
-drop trigger if exists grandpark_board_updated_at on public.grandpark_board;
-create trigger grandpark_board_updated_at before update on public.grandpark_board
+create or replace trigger grandpark_board_updated_at before update on public.grandpark_board
 for each row execute function public.grandpark_board_set_updated_at();
