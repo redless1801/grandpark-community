@@ -1180,8 +1180,9 @@ function renderDesigns(room) {
     const name = esc(design.name);
     const timestamp = design.savedAt ? designDate.format(new Date(design.savedAt)) : '';
     const specifications = design.mat ? ` · 매트 ${design.mat.width} × ${design.mat.depth} cm` : '';
+    const quote = design.quote ? ' · 견적 포함' : ' · 상품 견적 기록 없음';
     return `<article class="saved-design"><div><strong>${name}</strong>
-      <p>작성자 ${esc(design.author || '기록 없음')} · 가구 ${design.items.length}개${specifications}${timestamp ? ` · ${esc(timestamp)}` : ' · 날짜 기록 없음'}</p></div>
+      <p>작성자 ${esc(design.author || '기록 없음')} · 가구 ${design.items.length}개${specifications}${quote}${timestamp ? ` · ${esc(timestamp)}` : ' · 날짜 기록 없음'}</p></div>
       <div class="saved-design-actions">
         <button type="button" class="secondary" data-design-load="${esc(design.id)}" aria-label="${name} 불러오기">불러오기</button>
         <button type="button" class="text-button danger" data-design-delete="${esc(design.id)}" aria-label="${name} 삭제">삭제</button>
@@ -1191,8 +1192,8 @@ function renderDesigns(room) {
 
 function openDesigns(room) {
   byId('design-caption').textContent = room === 'library'
-    ? '작은도서관의 가구 배치와 매트 설정을 함께 저장합니다.'
-    : '스터디룸의 가구 위치와 크기를 함께 저장합니다.';
+    ? '가구 배치, 매트 설정, 작은도서관 견적을 함께 저장하고 불러옵니다.'
+    : '가구 배치, 테이블 형태, 스터디룸 견적을 함께 저장하고 불러옵니다.';
   byId('design-form').reset();
   designStatus();
   renderDesigns(room);
@@ -1200,10 +1201,46 @@ function openDesigns(room) {
   byId('design-name').focus();
 }
 
+function normalizeDesignQuote(room, quote) {
+  if (!Array.isArray(quote?.lines) || !Array.isArray(quote.products) ||
+      quote.lines.length > 1000 || quote.products.length > 1000) return null;
+  const categories = room === 'library' ? libraryItems : studyItems;
+  const products = new Map();
+  for (const product of quote.products) {
+    const id = product?.id;
+    const category = id === matVendorId ? 'mat' : product?.category;
+    if (typeof id !== 'string' || !id || id.length > 100 || products.has(id) ||
+        !Object.hasOwn(categories, category) || !webUrl(product.url)) return null;
+    const normalized = normalizeProduct({ ...product, category });
+    if (normalized.image.startsWith('data:')) normalized.image = '';
+    products.set(id, normalized);
+  }
+  const seen = new Set();
+  const lines = [];
+  for (const line of quote.lines) {
+    const id = line?.productId;
+    if (!products.has(id) || seen.has(id) || id === matVendorId) return null;
+    lines.push({ productId: id, count: quantity(line.count) });
+    seen.add(id);
+  }
+  return {
+    lines, products: [...products.values()],
+    ...(room === 'library' ? { matActive: quote.matActive === true } :
+      { studyMode: Object.hasOwn(studyModes, quote.studyMode) ? quote.studyMode : 'power' }),
+  };
+}
+
 function captureDesign(room) {
+  const lines = (room === 'library' ? Object.keys(libraryItems) : Object.keys(studyItems)).flatMap((category) =>
+    quoteItems(category).map(({ productId, count }) => ({ productId, count })));
+  const mat = state.planner.mat;
+  const ids = new Set(lines.map(({ productId }) => productId));
+  if (room === 'library' && mat.active && mat.vendor) ids.add(mat.vendor);
+  const products = [...ids].map((id) => state.products.find((product) => product.id === id)).filter(Boolean);
   return {
     items: structuredClone(plannerItems()),
-    ...(room === 'library' ? { mat: designMatSettings(state.planner.mat) } : {}),
+    ...(room === 'library' ? { mat: designMatSettings(mat) } : {}),
+    quote: normalizeDesignQuote(room, { lines, products, matActive: mat.active, studyMode: state.studyMode }),
   };
 }
 
@@ -1230,9 +1267,14 @@ function saveDesign(event) {
     return;
   }
   const designs = state.planner.designs[room];
-  const entry = { id: crypto.randomUUID(), name, author: boardUser, savedAt: new Date().toISOString(), ...captureDesign(room) };
+  const snapshot = captureDesign(room);
+  if (!snapshot.quote) {
+    designStatus('현재 견적에 저장할 수 없는 상품 정보가 있습니다.', true);
+    return;
+  }
+  const entry = { id: crypto.randomUUID(), name, author: boardUser, savedAt: new Date().toISOString(), ...snapshot };
   if (updateDesignList(room, [entry, ...designs])) {
-    designStatus(`‘${name}’ 배치안을 저장했습니다.`);
+    designStatus(`‘${name}’ 배치안과 견적을 함께 저장했습니다.`);
     input.value = '';
   }
 }
@@ -1243,16 +1285,54 @@ function sameDesign(a, b) {
     Object.keys(a.mat ?? {}).every((key) => a.mat[key] === b.mat?.[key]);
 }
 
+function restoreDesignQuote(room, quote, items) {
+  const categories = room === 'library' ? libraryItems : studyItems;
+  const products = new Map(state.products.map((product) => [product.id, product]));
+  const quoteLines = state.quoteLines.filter(({ productId }) =>
+    !Object.hasOwn(categories, products.get(productId)?.category));
+  const reserved = new Set(quote.products.map(({ id }) => id));
+  const restoredIds = new Map();
+  for (const product of quote.products) {
+    const existing = products.get(product.id);
+    const sameRoom = existing && (Object.hasOwn(categories, existing.category) || existing.category === 'pending');
+    const match = (sameRoom || product.id === matVendorId) ? existing : state.products.find((candidate) =>
+      !reserved.has(candidate.id) && Object.hasOwn(categories, candidate.category) &&
+      productKey(candidate.url) === productKey(product.url));
+    const id = match?.id ?? (existing ? crypto.randomUUID() : product.id);
+    products.set(id, { ...structuredClone(product), id, image: product.image || match?.image || '' });
+    restoredIds.set(product.id, id);
+    reserved.add(id);
+  }
+  for (const line of quote.lines) quoteLines.push({ ...line, productId: restoredIds.get(line.productId) });
+  for (const item of items) {
+    if (restoredIds.has(item.productId)) item.productId = restoredIds.get(item.productId);
+  }
+  return {
+    products: [...products.values()], quoteLines,
+    ...(room === 'study' ? { studyMode: quote.studyMode } : {}),
+  };
+}
+
 function loadDesign(room, design) {
   const current = captureDesign(room);
-  if (!sameDesign(current, design) && !state.planner.designs[room].some((entry) => sameDesign(current, entry)) &&
-      !confirm('이름을 붙여 저장하지 않은 작업 중 배치가 있습니다. 저장한 배치안으로 바꿀까요?')) return;
-  const before = { items: state.planner.rooms[room], mat: state.planner.mat };
-  state.planner.rooms[room] = structuredClone(design.items);
-  if (design.mat) state.planner.mat = { ...design.mat, active: before.mat.active };
+  const designs = state.planner.designs[room];
+  const unsavedLayout = !sameDesign(current, design) && !designs.some((entry) => sameDesign(current, entry));
+  const currentQuote = JSON.stringify(current.quote);
+  const unsavedQuote = design.quote && currentQuote !== JSON.stringify(design.quote) &&
+    !designs.some((entry) => currentQuote === JSON.stringify(entry.quote));
+  if ((unsavedLayout || unsavedQuote) &&
+      !confirm(design.quote ? '저장한 배치와 견적으로 현재 공간의 작업을 바꿀까요?' : '저장한 배치안으로 현재 공간의 배치를 바꿀까요?')) return;
+  const before = state;
+  const items = structuredClone(design.items);
+  const quote = design.quote ? restoreDesignQuote(room, design.quote, items) : {};
+  if (quote.products?.length > 1000) {
+    designStatus('상품 목록이 1,000개를 초과해 배치안과 견적을 불러오지 못했습니다.', true);
+    return;
+  }
+  const mat = design.mat ? { ...design.mat, active: design.quote?.matActive ?? state.planner.mat.active } : state.planner.mat;
+  state = { ...state, ...quote, planner: { ...state.planner, rooms: { ...state.planner.rooms, [room]: items }, mat } };
   if (!save()) {
-    state.planner.rooms[room] = before.items;
-    state.planner.mat = before.mat;
+    state = before;
     designStatus('브라우저 저장 공간이 부족해 배치안을 불러오지 못했습니다.', true);
     return;
   }
@@ -1260,7 +1340,8 @@ function loadDesign(room, design) {
   byId('design-dialog').close();
   render();
   byId('workspace').querySelector('[data-plan-action="designs"]')?.focus({ preventScroll: true });
-  notify(`‘${design.name}’ 배치안을 불러왔습니다.`);
+  notify(design.quote ? `‘${design.name}’ 배치안과 견적을 불러왔습니다.` :
+    `‘${design.name}’ 배치안을 불러왔습니다. 연결된 상품 견적 기록이 없습니다.`);
 }
 
 function bindPlanner() {

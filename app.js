@@ -243,6 +243,24 @@ function normalizeProductModel(model) {
   return result;
 }
 
+function normalizeProduct(p) {
+  return {
+    id: String(p.id).slice(0, 100), name: String(p.name || '').slice(0, 180),
+    store: String(p.store || '').slice(0, 65), url: webUrl(p.url),
+    price: Number.isInteger(p.price) && p.price >= 0 && p.price <= 1_000_000_000 ? p.price : null,
+    category: validCategory(p.category) ? p.category : 'pending', image: imageUrl(p.image || ''),
+    seats: Object.hasOwn(studyItems, p.category) ? Math.max(1, Math.min(99, quantity(p.seats, 4))) : 0,
+    model: normalizeProductModel(p.model), note: String(p.note || '').slice(0, 300),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : '',
+    source: ['shared', 'research'].includes(p.source) ? p.source : 'added',
+    ...(p.id === matVendorId ? {
+      installation: validInt(p.installation, 0, 1_000_000_000, 300_000),
+      matWidth: validInt(p.matWidth, 20, 1180, initial.products.find((product) => product.id === matVendorId)?.matWidth),
+      matDepth: validInt(p.matDepth, 20, 1180, initial.products.find((product) => product.id === matVendorId)?.matDepth),
+    } : {}),
+  };
+}
+
 function normalizeState(data) {
   if (!data || data.version !== 1 || !Array.isArray(data.products) || data.products.length > 1000) {
     throw new Error('올바른 견적 백업 파일을 선택해 주세요.');
@@ -254,21 +272,7 @@ function normalizeState(data) {
       throw new Error('백업 파일에 올바르지 않은 상품 정보가 있습니다.');
     }
     seen.add(String(p.id));
-    return {
-      id: String(p.id).slice(0, 100), name: String(p.name || '').slice(0, 180),
-      store: String(p.store || '').slice(0, 65), url: webUrl(p.url),
-      price: Number.isInteger(p.price) && p.price >= 0 && p.price <= 1_000_000_000 ? p.price : null,
-      category: validCategory(p.category) ? p.category : 'pending', image: imageUrl(p.image || ''),
-      seats: Object.hasOwn(studyItems, p.category) ? Math.max(1, Math.min(99, quantity(p.seats, 4))) : 0,
-      model: normalizeProductModel(p.model), note: String(p.note || '').slice(0, 300),
-      date: /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : '',
-      source: ['shared', 'research'].includes(p.source) ? p.source : 'added',
-      ...(p.id === matVendorId ? {
-        installation: validInt(p.installation, 0, 1_000_000_000, 300_000),
-        matWidth: validInt(p.matWidth, 20, 1180, initial.products.find((product) => product.id === matVendorId)?.matWidth),
-        matDepth: validInt(p.matDepth, 20, 1180, initial.products.find((product) => product.id === matVendorId)?.matDepth),
-      } : {}),
-    };
+    return normalizeProduct(p);
   });
   applyCatalogUpdates(result.products, data.catalogRevision);
   if ((data.specRevision ?? 0) < initial.specRevision) applyCatalogueSpecs(result.products);
@@ -719,12 +723,13 @@ function addProduct(event) {
   event.preventDefault();
   if (editor.fetching || editor.uploading) return;
   const url = webUrl(byId('product-url').value.trim());
-  const duplicate = state.products.find((p) => p.id !== editor.id && productKey(p.url) === productKey(url));
+  const previous = state.products.find((p) => p.id === editor.id);
+  const key = productKey(url);
+  const duplicate = key !== productKey(previous?.url) && state.products.some((p) => productKey(p.url) === key);
   if (!url || duplicate) {
     setFetchStatus(duplicate ? '이미 저장한 상품 링크입니다.' : '공개 상품 링크를 입력해 주세요.', true);
     return;
   }
-  const previous = state.products.find((p) => p.id === editor.id);
   const category = byId('product-category').value;
   const priceValue = byId('product-price').value;
   const price = priceValue === '' ? null : Number(priceValue);
