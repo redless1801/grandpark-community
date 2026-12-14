@@ -12,6 +12,7 @@ BOARD_FIELDS = ("revision", "snapshot", "updated_at")
 class SharedBoard:
     def __init__(self, url, api_key, access_code):
         self.url = url.rstrip("/") + "/rest/v1/grandpark_board"
+        self.history_url = url.rstrip("/") + "/rest/v1/grandpark_board_history"
         self.headers = {"apikey": api_key, "Content-Type": "application/json"}
         if api_key.startswith("eyJ"):
             self.headers["Authorization"] = "Bearer " + api_key
@@ -60,3 +61,13 @@ class SharedBoard:
             change={"revision": revision + 1, "snapshot": snapshot},
         )
         return rows[0] if rows else None
+
+    def history(self, revision=None):
+        query = (f"revision=eq.{revision}&select=revision,snapshot,author,updated_at" if revision is not None
+                 else "select=revision,author,updated_at&order=revision.desc")
+        req = urllib.request.Request(self.history_url + "?" + query, headers=self.headers)
+        with urllib.request.urlopen(req, timeout=25) as response:
+            rows = json.load(response)
+        if not isinstance(rows, list):
+            raise ValueError("Invalid history response")
+        return rows

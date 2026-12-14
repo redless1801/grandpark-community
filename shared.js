@@ -29,7 +29,8 @@ function updateBoardControls() {
   byId('current-user').textContent = connected ? `사용자 · ${boardUser}` : '';
   byId('shared-connect-button').disabled = boardBusy;
   byId('shared-load').disabled = boardBusy || !boardServerRevision;
-  byId('shared-save').disabled = boardBusy || !connected || boardServerRevision !== boardBaseRevision;
+  byId('shared-save').disabled = boardBusy || !connected;
+  byId('shared-version').disabled = boardBusy || !boardServerRevision;
   byId('shared-logout').disabled = boardBusy;
 }
 
@@ -93,25 +94,51 @@ function connectBoard(code, name) {
   }
   return runBoardAction(async () => {
     boardMessage('공동 작업에 연결하는 중입니다…');
-    const remote = await boardRequest('status', {}, code);
+    const remote = await boardRequest('board', {}, code);
     boardAccessCode = code;
     boardUser = name;
     boardServerRevision = remote.revision;
     byId('shared-connect').reset();
     try { sessionStorage.setItem(boardCodeKey, code); sessionStorage.setItem(boardNameKey, name); } catch { /* Session storage may be blocked. */ }
-    if (remote.revision === 0) {
+    if (remote.snapshot && boardBaseRevision !== remote.revision) {
+      const restored = normalizeState({ ...remote.snapshot, view: state.view, panel: state.panel });
+      const previous = state;
+      const previousRevision = boardBaseRevision;
+      state = restored;
+      boardBaseRevision = remote.revision;
+      if (!save()) {
+        state = previous;
+        boardBaseRevision = previousRevision;
+        throw new Error('브라우저 저장 공간이 부족해 서버 내용을 적용하지 못했습니다.');
+      }
+      filter = 'all';
+      render();
+    } else if (remote.revision === 0) {
       boardBaseRevision = 0;
       save();
     }
+    await refreshVersions();
     boardMessage(boardRevisionMessage());
   });
+}
+
+async function refreshVersions() {
+  const { versions } = await boardRequest('versions');
+  const select = byId('shared-version');
+  const previous = select.value;
+  select.replaceChildren(...versions.map((version) => {
+    const date = version.updated_at ? new Date(version.updated_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '날짜 없음';
+    return new Option(`버전 ${version.revision} · ${version.author || '작성자 기록 없음'} · ${date}`, version.revision);
+  }));
+  if (versions.some((version) => String(version.revision) === previous)) select.value = previous;
 }
 
 function loadBoard() {
   return runBoardAction(async () => {
     boardMessage('최신 서버 내용을 가져오는 중입니다…');
-    const remote = await boardRequest('board');
-    boardServerRevision = remote.revision;
+    const selected = byId('shared-version').value;
+    if (!selected) return;
+    const remote = await boardRequest('versions/' + encodeURIComponent(selected));
     if (!remote.snapshot) {
       boardMessage(boardRevisionMessage());
       return;
@@ -124,7 +151,9 @@ function loadBoard() {
     const previousState = state;
     const previousRevision = boardBaseRevision;
     state = restored;
-    boardBaseRevision = remote.revision;
+    const latest = await boardRequest('status');
+    boardServerRevision = latest.revision;
+    boardBaseRevision = latest.revision;
     if (!save()) {
       state = previousState;
       boardBaseRevision = previousRevision;
@@ -137,16 +166,28 @@ function loadBoard() {
 }
 
 function storeBoard() {
-  if (boardServerRevision === null || boardServerRevision !== boardBaseRevision) return;
+  if (boardServerRevision === null) return;
   return runBoardAction(async () => {
     boardMessage('현재 견적과 배치를 서버에 저장하는 중입니다…');
     const { view, panel, ...snapshot } = state;
-    const remote = await boardRequest('board', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision: boardBaseRevision, snapshot }),
-    });
+    snapshot._board_author = boardUser;
+    let remote;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const latest = await boardRequest('status');
+      try {
+        remote = await boardRequest('board', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ revision: latest.revision, snapshot }),
+        });
+        break;
+      } catch (error) {
+        if (error.status !== 409 || attempt === 4) throw error;
+      }
+    }
     boardBaseRevision = boardServerRevision = remote.revision;
     save();
+    await refreshVersions();
+    byId('shared-version').value = String(remote.revision);
     boardMessage(`서버 버전 ${remote.revision}에 저장했습니다.`);
   });
 }
@@ -161,7 +202,15 @@ async function setupSharedBoard() {
   const dialog = byId('shared-dialog');
   const button = byId('shared-open');
   button.hidden = false;
-  button.addEventListener('click', () => dialog.showModal());
+  button.addEventListener('click', () => {
+    dialog.showModal();
+    if (boardServerRevision !== null) runBoardAction(async () => {
+      const latest = await boardRequest('status');
+      boardServerRevision = latest.revision;
+      await refreshVersions();
+      boardMessage(boardRevisionMessage());
+    });
+  });
   byId('shared-connect').addEventListener('submit', (event) => {
     event.preventDefault();
     connectBoard(byId('shared-code').value.trim(), byId('shared-name').value);

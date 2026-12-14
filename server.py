@@ -237,7 +237,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self.json_response(200, {"status": "ok"})
         if self.path == "/api/shared/config":
             return self.json_response(200, {"enabled": self.server.shared_board is not None})
-        if self.path in ("/api/shared/board", "/api/shared/status"):
+        if self.path in ("/api/shared/board", "/api/shared/status", "/api/shared/versions") or re.fullmatch(r"/api/shared/versions/\d+", self.path):
             return self.handle_shared_board()
         return super().do_GET()
 
@@ -275,6 +275,23 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self.json_response(400, {"message": "저장할 견적 또는 배치 데이터 형식이 올바르지 않습니다."})
         try:
             if self.command == "GET":
+                if self.path == "/api/shared/versions":
+                    latest = board.read()
+                    rows = board.history()
+                    if latest["snapshot"] is not None:
+                        rows.insert(0, {"revision": latest["revision"],
+                                        "author": latest["snapshot"].get("_board_author", ""),
+                                        "updated_at": latest["updated_at"]})
+                    return self.json_response(200, {"versions": rows})
+                if self.path.startswith("/api/shared/versions/"):
+                    revision = int(self.path.rsplit("/", 1)[1])
+                    latest = board.read()
+                    if latest["revision"] == revision and latest["snapshot"] is not None:
+                        return self.json_response(200, latest)
+                    rows = board.history(revision)
+                    if not rows:
+                        return self.json_response(404, {"message": "해당 버전을 찾을 수 없습니다."})
+                    return self.json_response(200, rows[0])
                 return self.json_response(200, board.read(include_snapshot=self.path == "/api/shared/board"))
             updated = board.write(revision, snapshot)
             if updated is None:

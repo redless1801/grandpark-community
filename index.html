@@ -15,7 +15,7 @@
   <script src="/planner.js?v=10" defer></script>
   <script src="/room3d.js?v=9" defer></script>
   <script src="/guide.js?v=9" defer></script>
-  <script src="/shared.js?v=9" defer></script>
+  <script src="/shared.js?v=10" defer></script>
   <script src="/quote-export.js?v=12" defer></script>
   <script src="/recommendations.js?v=1" defer></script>
   <script src="/app.js?v=11" defer></script>
@@ -151,7 +151,9 @@
       <div class="dialog-actions"><button id="shared-connect-button" type="submit" class="primary">연결하기</button></div>
     </form>
     <div id="shared-actions" hidden>
-      <p class="subtle">서버에 저장하면 이 브라우저의 견적과 모든 배치안이 공동 작업 내용으로 저장됩니다. 다른 사람이 먼저 저장한 경우 최신 내용을 불러와야 합니다.</p>
+      <p class="subtle">서버에 저장할 때마다 새 버전이 만들어집니다. 버전을 선택해 견적과 배치안을 불러올 수 있습니다.</p>
+      <label for="shared-version">저장된 버전</label>
+      <select id="shared-version" aria-label="저장된 버전"></select>
       <div class="dialog-actions shared-actions">
         <button type="button" class="secondary" id="shared-load">서버에서 불러오기</button>
         <button type="button" class="primary" id="shared-save">서버에 저장</button>
