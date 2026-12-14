@@ -30,7 +30,7 @@ const guideSteps = [
   { view: 'library', panel: 'layout', target: '[data-plan-action="capture"]', title: '평면도·3D 화면 캡처',
     description: '두 배치 화면의 캡처 저장으로 PNG를 내려받으세요. 평면도는 도면 전체를, 3D는 현재 시점을 저장합니다. 전체화면으로 확대하고, 닫기 버튼이나 Esc로 돌아옵니다.' },
   { view: 'library', panel: 'layout', target: '[data-plan-action="designs"]', title: '배치안 저장·불러오기',
-    description: '가구 배치와 해당 공간의 상품·수량·단가를 이름별로 함께 저장합니다. 배치안을 불러오면 그때의 견적도 복원됩니다.' },
+    description: '가구 배치와 해당 공간의 견적을 함께 저장하고 불러옵니다. 저장된 배치안의 이름은 목록에서 수정할 수 있습니다.' },
   { view: 'library', panel: 'quote', target: '#backup', title: '견적과 배치안 백업',
     description: '견적 백업에서 상품, 견적, 배치안을 파일로 내려받거나 다른 브라우저에서 복원할 수 있습니다.' },
   { view: 'library', panel: 'quote', target: '#shared-open', fallback: '#backup', title: '서버에서 공동 작업하기',

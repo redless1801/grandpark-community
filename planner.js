@@ -1177,6 +1177,7 @@ function designStatus(message = '', error = false) {
 function renderDesigns(room) {
   const designs = state.planner.designs[room];
   byId('design-list').innerHTML = designs.length ? designs.map((design) => {
+    const id = esc(design.id);
     const name = esc(design.name);
     const timestamp = design.savedAt ? designDate.format(new Date(design.savedAt)) : '';
     const specifications = design.mat ? ` · 매트 ${design.mat.width} × ${design.mat.depth} cm` : '';
@@ -1184,9 +1185,19 @@ function renderDesigns(room) {
     return `<article class="saved-design"><div><strong>${name}</strong>
       <p>작성자 ${esc(design.author || '기록 없음')} · 가구 ${design.items.length}개${specifications}${quote}${timestamp ? ` · ${esc(timestamp)}` : ' · 날짜 기록 없음'}</p></div>
       <div class="saved-design-actions">
-        <button type="button" class="secondary" data-design-load="${esc(design.id)}" aria-label="${name} 불러오기">불러오기</button>
-        <button type="button" class="text-button danger" data-design-delete="${esc(design.id)}" aria-label="${name} 삭제">삭제</button>
-      </div></article>`;
+        <button type="button" class="secondary" data-design-load="${id}" aria-label="${name} 불러오기">불러오기</button>
+        <button type="button" class="secondary" data-design-rename aria-expanded="false" aria-controls="design-rename-${id}" aria-label="${name} 이름 수정">이름 수정</button>
+        <button type="button" class="text-button danger" data-design-delete="${id}" aria-label="${name} 삭제">삭제</button>
+      </div>
+      <form class="design-rename-form" id="design-rename-${id}" data-design-edit="${id}" hidden>
+        <label for="design-rename-name-${id}">새 배치안 이름</label>
+        <div class="design-form-row">
+          <input id="design-rename-name-${id}" name="name" value="${name}" required maxlength="60">
+          <button type="submit" class="primary">이름 저장</button>
+          <button type="button" class="secondary" data-design-cancel>취소</button>
+        </div>
+      </form>
+      </article>`;
   }).join('') : '<p class="subtle">이 공간에 저장된 배치안이 없습니다.</p>';
 }
 
@@ -1276,6 +1287,46 @@ function saveDesign(event) {
   if (updateDesignList(room, [entry, ...designs])) {
     designStatus(`‘${name}’ 배치안과 견적을 함께 저장했습니다.`);
     input.value = '';
+  }
+}
+
+function setDesignRename(form, open) {
+  const button = form.closest('.saved-design').querySelector('[data-design-rename]');
+  const input = form.elements.namedItem('name');
+  form.reset();
+  input.setCustomValidity('');
+  form.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  if (open) {
+    input.focus();
+    input.select();
+  } else {
+    button.focus();
+  }
+}
+
+function renameDesign(event) {
+  const form = event.target.closest('[data-design-edit]');
+  if (!form) return;
+  event.preventDefault();
+  const room = state.view;
+  const designs = state.planner.designs[room];
+  const design = designs.find(({ id }) => id === form.dataset.designEdit);
+  if (!design) return;
+  const input = form.elements.namedItem('name');
+  const name = input.value.trim();
+  if (!name) {
+    input.setCustomValidity('배치안 이름을 입력해 주세요.');
+    input.reportValidity();
+    return;
+  }
+  if (name === design.name) {
+    setDesignRename(form, false);
+    return;
+  }
+  if (updateDesignList(room, designs.map((entry) => entry === design ? { ...entry, name } : entry))) {
+    designStatus(`배치안 이름을 ‘${name}’으로 바꿨습니다.`);
+    byId(`design-rename-${design.id}`).closest('.saved-design').querySelector('[data-design-rename]').focus();
   }
 }
 
@@ -1545,9 +1596,28 @@ function bindPlanner() {
     }
   });
   byId('design-form').addEventListener('submit', saveDesign);
-  byId('design-list').addEventListener('click', (event) => {
+  const designList = byId('design-list');
+  designList.addEventListener('submit', renameDesign);
+  designList.addEventListener('input', (event) => {
+    if (event.target.matches('[data-design-edit] input')) event.target.setCustomValidity('');
+  });
+  designList.addEventListener('keydown', (event) => {
+    const form = event.target.closest('[data-design-edit]');
+    if (event.key === 'Escape' && form) {
+      event.preventDefault();
+      setDesignRename(form, false);
+    }
+  });
+  designList.addEventListener('click', (event) => {
     const button = event.target.closest('button');
     if (!button) return;
+    if (button.hasAttribute('data-design-rename') || button.hasAttribute('data-design-cancel')) {
+      const form = button.closest('.saved-design').querySelector('[data-design-edit]');
+      const editing = designList.querySelector('[data-design-edit]:not([hidden])');
+      if (editing && editing !== form) setDesignRename(editing, false);
+      setDesignRename(form, form.hidden);
+      return;
+    }
     const room = state.view;
     const designs = state.planner.designs[room];
     const design = designs.find((entry) => entry.id === (button.dataset.designLoad ?? button.dataset.designDelete));

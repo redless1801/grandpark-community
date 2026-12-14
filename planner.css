@@ -139,18 +139,25 @@ body:has(.drawing-card.is-fullscreen-fallback) { overflow: hidden; }
 .furniture-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 7px; }
 #plan-photo-dialog { width: min(840px, calc(100vw - 26px)); }
 #plan-photo-preview { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; margin: 0 auto; }
-#design-form label { display: block; margin-bottom: 5px; color: #435143; font-size: 12px; font-weight: 700; }
+#design-form label, .design-rename-form label { display: block; margin-bottom: 5px; color: #435143; font-size: 12px; font-weight: 700; }
 .design-form-row { display: flex; gap: 7px; }
-#design-name { flex: 1; min-width: 0; border: 1px solid #d8e0d6; border-radius: 7px; font-size: 13px; color: var(--text); background: #fdfefa; padding: 8px 9px; }
+#design-name, .design-rename-form input { flex: 1; min-width: 0; border: 1px solid #d8e0d6; border-radius: 7px; font-size: 13px; color: var(--text); background: #fdfefa; padding: 8px 9px; }
 .saved-designs { margin-top: 19px; }
 .saved-designs h3 { margin: 0 0 6px; font-size: 14px; }
 #design-list { display: grid; gap: 6px; }
-.saved-design { display: flex; justify-content: space-between; align-items: center; gap: 7px; padding: 8px; background: #f5f7f2; border: 1px solid var(--line); border-radius: 7px; }
+.saved-design { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 8px; background: #f5f7f2; border: 1px solid var(--line); border-radius: 7px; }
 .saved-design > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .saved-design strong { font-size: 13px; }
 .saved-design p { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
-.saved-design-actions { display: flex; align-items: center; gap: 7px; flex: none; }
+.saved-design-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .saved-design-actions .secondary { min-height: 32px; font-size: 11px; padding-inline: 7px; }
+.design-rename-form { grid-column: 1 / -1; padding-top: 7px; border-top: 1px solid var(--line); }
+@media (max-width: 520px) {
+  .saved-design { grid-template-columns: minmax(0, 1fr); }
+  .saved-design-actions .secondary, .saved-design-actions .text-button { min-height: 44px; }
+  .design-rename-form input { font-size: 16px; }
+  .design-rename-form button { min-height: 44px; padding-inline: 8px; }
+}
 @media (max-width: 1000px) { .plan-study .plan-left { grid-template-columns: 1fr; } }
 @media (max-width: 770px) {
   .plan-columns { grid-template-columns: 1fr; }
