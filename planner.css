@@ -19,8 +19,20 @@
 .plan-card-title h3, .drawing-top h3 { margin: 0; font-size: 16px; letter-spacing: -.045em; }
 .plan-card-title, .drawing-top { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
 .drawing-top { margin-bottom: 10px; }
+.drawing-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
 .drawing-top .primary { min-height: 34px; padding-inline: 10px; }
 .drawing-top .secondary { min-height: 34px; padding-inline: 8px; }
+.drawing-actions [data-plan-action="measure"][aria-pressed="true"] { background: #086558; color: #fff; border-color: #086558; }
+.distance-panel { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
+  padding: 4px 7px 4px 10px; background: #eef6f2; border: 1px solid #c8e3d9; border-radius: 7px; }
+.distance-panel p { margin: 0; color: #124a41; font-size: 12px; font-weight: 700; }
+.distance-panel button { min-height: 34px; padding-inline: 8px; font-size: 12px; }
+.measuring-distance .floor-svg, .measuring-distance .placed-item { cursor: crosshair; touch-action: auto; }
+.floor-measurement { pointer-events: none; }
+.distance-line, .distance-point { vector-effect: non-scaling-stroke; }
+.distance-line { stroke: #086558; stroke-width: 2.5; stroke-linecap: round; }
+.distance-point { fill: #086558; stroke: #fffdf5; stroke-width: 1.5; }
+.distance-label { paint-order: stroke; stroke: #fffdf5; stroke-width: 3px; stroke-linejoin: round; fill: #064f44; font-weight: 800; }
 .plan-furniture-picker { margin-top: 8px; }
 .drawing-card:is(:fullscreen, .is-fullscreen-fallback) { background: #fff; padding: 12px; overflow: auto; border-radius: 0; }
 .drawing-card.is-fullscreen-fallback { position: fixed; inset: 0; z-index: 50; }
@@ -153,6 +165,7 @@ body:has(.drawing-card.is-fullscreen-fallback) { overflow: hidden; }
 .saved-design-actions .secondary { min-height: 32px; font-size: 11px; padding-inline: 7px; }
 .design-rename-form { grid-column: 1 / -1; padding-top: 7px; border-top: 1px solid var(--line); }
 @media (max-width: 520px) {
+  .distance-panel button { min-height: 44px; }
   .saved-design { grid-template-columns: minmax(0, 1fr); }
   .saved-design-actions .secondary, .saved-design-actions .text-button { min-height: 44px; }
   .design-rename-form input { font-size: 16px; }

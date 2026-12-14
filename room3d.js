@@ -51,7 +51,7 @@ function sceneMarkup(room) {
     </div>
     <div class="scene-bottom">
       <label class="scene-view-label">가구 선택 <select id="scene-furniture" data-scene-action="select" aria-label="3D에서 선택할 가구"></select></label>
-      <span id="scene-furniture-hint">가구를 끌어 이동할 수 있습니다. 빈 바닥을 끌면 시점이 회전하고, 방향키를 누르면 화면이 이동합니다.</span>
+      <span id="scene-furniture-hint">왼쪽 버튼으로 가구를 끌거나 빈 바닥에서 회전하세요. 오른쪽 버튼으로 끌거나 방향키를 누르면 화면이 이동합니다.</span>
     </div>
   </div>`;
 }
@@ -180,6 +180,8 @@ class RoomScene {
     this.canvas.addEventListener('pointermove', (event) => this.pointerMove(event), { signal });
     this.canvas.addEventListener('pointerup', (event) => this.pointerUp(event), { signal });
     this.canvas.addEventListener('pointercancel', (event) => this.pointerUp(event), { signal });
+    this.canvas.addEventListener('lostpointercapture', (event) => this.pointerUp(event), { signal });
+    this.canvas.addEventListener('contextmenu', (event) => event.preventDefault(), { signal });
     this.canvas.addEventListener('wheel', (event) => {
       if (this.gesture?.item) return;
       event.preventDefault();
@@ -250,6 +252,70 @@ class RoomScene {
       }
     }
     this.renderer.render(this.scene, this.camera);
+    this.drawMeasurement();
+  }
+
+  drawMeasurement() {
+    const { points } = roomMeasurements[this.room];
+    if (!points.length) {
+      if (this.measurementLayer) this.measurementLayer.hidden = true;
+      return;
+    }
+    if (!this.measurementLayer) {
+      this.measurementLayer = document.createElement('canvas');
+      this.measurementLayer.className = 'scene-measurement';
+      this.measurementLayer.setAttribute('aria-hidden', 'true');
+      this.holder.append(this.measurementLayer);
+    }
+    const layer = this.measurementLayer;
+    layer.hidden = false;
+    if (layer.width !== this.canvas.width) layer.width = this.canvas.width;
+    if (layer.height !== this.canvas.height) layer.height = this.canvas.height;
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    if (!width || !height) return;
+    const ctx = layer.getContext('2d');
+    ctx.setTransform(layer.width / width, 0, 0, layer.height / height, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const projected = points.map(({ x, y }) => {
+      const point = new this.three.Vector3(x / 100, .02, y / 100).project(this.camera);
+      return Math.abs(point.z) < 1 ? { x: (point.x + 1) * width / 2, y: (1 - point.y) * height / 2 } : null;
+    });
+    const [start, end] = projected;
+    if (start && end) {
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#fffdf5';
+      ctx.stroke();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#086558';
+      ctx.stroke();
+      const label = measuredDistance(points);
+      ctx.font = '700 15px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const padding = 7;
+      const half = ctx.measureText(label).width / 2 + padding;
+      const x = (start.x + end.x) / 2;
+      const y = (start.y + end.y) / 2 - 16;
+      ctx.fillStyle = '#086558';
+      ctx.beginPath();
+      ctx.roundRect(x - half, y - 11, half * 2, 22, 5);
+      ctx.fill();
+      ctx.fillStyle = '#fffdf5';
+      ctx.fillText(label, x, y);
+    }
+    for (const point of projected.filter(Boolean)) {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#086558';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fffdf5';
+      ctx.stroke();
+    }
   }
 
   orbit(dx, dy) {
@@ -390,9 +456,20 @@ class RoomScene {
   }
 
   pointerDown(event) {
-    if (this.gesture || event.button !== 0) return;
-    this.aimRay(event);
+    if (this.gesture || !event.isPrimary || ![0, 2].includes(event.button)) return;
     this.holder.focus({ preventScroll: true });
+    this.canvas.setPointerCapture(event.pointerId);
+    const gesture = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+    if (event.button === 2) {
+      this.gesture = { ...gesture, pan: true };
+      this.canvas.classList.add('scene-is-moving');
+      return;
+    }
+    if (roomMeasurements[this.room].active) {
+      this.gesture = { ...gesture, measure: true };
+      return;
+    }
+    this.aimRay(event);
     const hits = event.shiftKey ? [] : this.ray.intersectObjects(this.itemsGroup.children.filter((node) => node.visible), true)
       .filter((hit) => !hit.object.userData.contactShadow);
     let object = hits[0]?.object;
@@ -402,10 +479,9 @@ class RoomScene {
     this.floorPlane.constant = surface ? -surface.lift / 100 : -.02;
     const ground = item && this.groundPoint();
     this.gesture = {
-      pointer: event.pointerId, x: event.clientX, y: event.clientY, item: ground ? item : null,
+      ...gesture, item: ground ? item : null,
       ground, original: item ? { ...item } : null,
     };
-    this.canvas.setPointerCapture(event.pointerId);
     this.canvas.classList.add('scene-is-moving');
     if (item) {
       selectedFurniture[this.room] = item.id;
@@ -418,9 +494,19 @@ class RoomScene {
     if (!action || action.pointer !== event.pointerId) return;
     const dx = event.clientX - action.x;
     const dy = event.clientY - action.y;
+    if (action.measure) {
+      if (Math.hypot(dx, dy) > 6) action.moved = true;
+      return;
+    }
     if (!dx && !dy) return;
     action.x = event.clientX;
     action.y = event.clientY;
+    if (action.pan) {
+      const distance = this.camera.position.distanceTo(this.cameraSettings.target);
+      const step = 2 * distance * Math.tan(this.camera.fov * Math.PI / 360) / this.canvas.clientHeight;
+      this.pan(-dx, dy, step);
+      return;
+    }
     if (!action.item) {
       this.orbit(dx * .007, dy * .006);
       return;
@@ -447,6 +533,15 @@ class RoomScene {
     if (!action || action.pointer !== event.pointerId) return;
     this.gesture = null;
     this.canvas.classList.remove('scene-is-moving');
+    if (action.measure) {
+      if (!action.moved && event.type === 'pointerup' && roomMeasurements[this.room].active) {
+        this.aimRay(event);
+        this.floorPlane.constant = -.02;
+        const point = this.groundPoint();
+        pickMeasurementPoint(this.room, point && { x: point.x * 100, y: point.z * 100 });
+      }
+      return;
+    }
     byId('scene-move-status').hidden = true;
     if (action.next && event.type === 'pointerup' && replaceFurniture(action.item, action.next)) return;
     if (action.item) this.refresh();
@@ -459,6 +554,7 @@ class RoomScene {
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.canvas.remove();
+    this.measurementLayer?.remove();
   }
 }
 

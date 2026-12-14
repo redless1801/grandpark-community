@@ -18,6 +18,8 @@
 .scene-surface canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .scene-surface:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .scene-surface canvas.scene-is-moving { cursor: grabbing; }
+.measuring-distance .scene-surface canvas:not(.scene-is-moving) { cursor: crosshair; }
+.scene-surface .scene-measurement { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .scene-loading { position: absolute; inset: 12px; display: grid; place-items: center; color: var(--muted); text-align: center; font-size: 12px; line-height: 1.55; }
 .scene-move-status { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 18px); margin: 0;
   padding: 6px 9px; color: #63382d; background: #fff0eb; border: 1px solid #e0aea1; border-radius: 6px; font-size: 11px; font-weight: 700; }

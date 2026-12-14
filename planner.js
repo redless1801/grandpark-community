@@ -6,6 +6,11 @@ let photoRoom = 'library';
 let roomGallery = 'library';
 let roomPhotoIndex = 0;
 let mobilePlanZoomed = false;
+const roomMeasurements = {
+  library: { active: false, points: [] },
+  study: { active: false, points: [] },
+};
+const distanceFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
 const furnitureNudges = {
   left: { x: -5, y: 0, symbol: '←', label: '왼쪽으로' },
   right: { x: 5, y: 0, symbol: '→', label: '오른쪽으로' },
@@ -312,6 +317,59 @@ function svgLabel(text, x, y, size, css = '') {
   return `<text x="${x}" y="${y}" class="${css}" font-size="${size}" text-anchor="middle" dominant-baseline="central">${esc(text)}</text>`;
 }
 
+function measuredDistance(points) {
+  const [start, end] = points;
+  const centimetres = Math.round(Math.hypot(end.x - start.x, end.y - start.y));
+  return centimetres < 100 ? `${centimetres} cm` : `${distanceFormat.format(centimetres / 100)} m`;
+}
+
+function measurementMessage({ active, points }) {
+  if (points.length === 2) {
+    return `바닥 기준 직선거리 ${measuredDistance(points)}${active ? ' · 새 지점을 찍어 다시 재세요.' : ''}`;
+  }
+  if (!active) return '';
+  return points.length ? '끝점을 선택하세요.' : '바닥 기준으로 잴 시작점을 선택하세요.';
+}
+
+function measurementSvg(room) {
+  const points = roomMeasurements[room].points;
+  if (!points.length) return '';
+  const size = room === 'library' ? 24 : 14;
+  const [start, end] = points;
+  const line = end ? `<line class="distance-line" x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}"/>
+    ${svgLabel(measuredDistance(points), (start.x + end.x) / 2, Math.max(size, (start.y + end.y) / 2 - size),
+    size, 'distance-label')}` : '';
+  return line + points.map(({ x, y }) =>
+    `<circle class="distance-point" cx="${x}" cy="${y}" r="${size * .24}"/>`).join('');
+}
+
+function updateMeasurement() {
+  const measurement = roomMeasurements[state.view];
+  const status = byId('distance-status');
+  const panel = byId('distance-panel');
+  panel.hidden = !measurement.active && !measurement.points.length;
+  status.textContent = measurementMessage(measurement);
+  panel.querySelector('button').disabled = !measurement.points.length;
+  document.querySelector('[data-plan-action="measure"]').setAttribute('aria-pressed', measurement.active);
+  document.querySelector('.drawing-card').classList.toggle('measuring-distance', measurement.active);
+  const layer = byId('floor-measurement');
+  if (layer) layer.innerHTML = measurementSvg(state.view);
+  else currentRoomScene?.drawMeasurement();
+}
+
+function pickMeasurementPoint(room, point) {
+  const floor = floorPlans[room];
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+      point.x < 0 || point.x > floor.width || point.y < 0 || point.y > floor.depth) {
+    byId('distance-status').textContent = '실내 바닥 범위에서 지점을 선택하세요.';
+    return;
+  }
+  const measurement = roomMeasurements[room];
+  if (measurement.points.length === 2) measurement.points = [];
+  measurement.points.push({ x: point.x, y: point.y });
+  updateMeasurement();
+}
+
 function doorPath(door, radius = door.r) {
   const { x, y, dx, dy } = door;
   return `M ${x} ${y} L ${x + radius * dx} ${y} A ${radius} ${radius} 0 0 ${dx === dy ? 1 : 0} ${x} ${y + radius * dy} Z`;
@@ -423,6 +481,7 @@ function floorSvg(room) {
       ${svgLabel(isLibrary ? '양개문' : '출입문', isLibrary ? libraryDoorCenter : hinge.x + hinge.leaf / 2, isLibrary ? -15 : floor.depth - 12, 21 * factor, 'door-label')}
       ${dimensionsSvg(room)}
       <g id="furniture-layer">${ordered.map((item) => furnitureSvg(item, room, items, mat)).join('')}</g>
+      <g id="floor-measurement" class="floor-measurement" aria-hidden="true">${measurementSvg(room)}</g>
     </svg>`;
 }
 
@@ -627,6 +686,7 @@ function furnitureCount(room) {
 
 function layoutPanel(scene = false) {
   const room = state.view;
+  const measurement = roomMeasurements[room];
   const plan = floorPlans[room];
   const isLibrary = room === 'library';
   const options = furnitureOptions(room);
@@ -642,15 +702,20 @@ function layoutPanel(scene = false) {
       </div></div>
     <div class="plan-columns ${isLibrary ? '' : 'plan-study'}">
       <div class="plan-left">
-        <section class="plan-card drawing-card" aria-label="가구를 움직일 수 있는 평면도">
+        <section class="plan-card drawing-card${measurement.active ? ' measuring-distance' : ''}" aria-label="${scene ? '3D 가구 배치도' : '가구를 움직일 수 있는 평면도'}">
           <div class="drawing-top"><div><h3>${scene ? '3D 편집' : '배치도'}</h3><p>${scene
-    ? '3D 화면을 선택한 뒤 방향키로 시점을 이동하세요.' : '가구를 끌어서 이동하세요. 방향키로도 이동할 수 있습니다.'}</p></div>
+    ? '오른쪽 버튼을 누른 채 끌거나 방향키로 화면을 이동하세요.' : '가구를 끌어서 이동하세요. 방향키로도 이동할 수 있습니다.'}</p></div>
             <div class="drawing-actions">
               ${scene ? '' : `<button type="button" class="secondary mobile-plan-zoom" data-plan-action="mobile-plan-zoom" aria-pressed="${mobilePlanZoomed}" aria-controls="drawing-surface">${mobilePlanZoomed ? '맞춤 보기' : '도면 확대'}</button>`}
+              <button type="button" class="secondary" data-plan-action="measure" aria-pressed="${measurement.active}" aria-controls="distance-panel">거리 재기</button>
               <button type="button" class="secondary" data-plan-action="capture">${icon('image')}캡처 저장</button>
               <button type="button" class="secondary" data-plan-action="fullscreen" aria-pressed="false">전체화면</button>
               <button type="button" class="primary" data-plan-action="auto-furniture">${icon('desk')}자동 배치</button>
             </div></div>
+          <div class="distance-panel" id="distance-panel"${measurement.active || measurement.points.length ? '' : ' hidden'}>
+            <p id="distance-status" role="status" aria-atomic="true">${measurementMessage(measurement)}</p>
+            <button type="button" class="secondary" data-plan-action="clear-measurement"${measurement.points.length ? '' : ' disabled'}>측정 지우기</button>
+          </div>
           ${scene ? sceneMarkup(room) : `<div class="drawing-surface ${mobilePlanZoomed ? 'mobile-plan-zoomed' : ''}" id="drawing-surface">${floorSvg(room)}</div>
           <label class="scene-view-label plan-furniture-picker">가구 선택 <select id="plan-furniture">${placedFurnitureOptions(room)}</select></label>`}
           <div class="plan-legend">
@@ -794,7 +859,7 @@ function floorCoordinates(event, svg) {
 
 function startFurnitureDrag(event) {
   const node = event.target.closest('[data-furniture]');
-  if (!node || event.button !== 0 || furnitureDrag) return;
+  if (!node || event.button !== 0 || furnitureDrag || roomMeasurements[state.view]?.active) return;
   const room = state.view;
   const items = plannerItems();
   const item = items.find((candidate) => candidate.id === node.dataset.furniture);
@@ -964,6 +1029,8 @@ async function capturePlan(room) {
       context.fillRect(0, 0, capture.width, capture.height);
       currentRoomScene.draw();
       context.drawImage(canvas, 0, 0);
+      const { measurementLayer } = currentRoomScene;
+      if (measurementLayer && !measurementLayer.hidden) context.drawImage(measurementLayer, 0, 0);
     } else {
       const floor = byId('floor-svg');
       const svg = floor.cloneNode(true);
@@ -1031,6 +1098,18 @@ function runPlanAction(action) {
   const mat = state.planner.mat;
   const items = plannerItems();
   switch (action) {
+    case 'measure': {
+      const measurement = roomMeasurements[room];
+      measurement.active = !measurement.active;
+      if (!measurement.active && measurement.points.length === 1) measurement.points = [];
+      updateMeasurement();
+      break;
+    }
+    case 'clear-measurement':
+      roomMeasurements[room].points = [];
+      updateMeasurement();
+      document.querySelector('[data-plan-action="measure"]').focus({ preventScroll: true });
+      break;
     case 'capture':
       capturePlan(room);
       break;
@@ -1406,6 +1485,11 @@ function bindPlanner() {
     updatePlannerFullscreen();
   });
   workspace.addEventListener('click', (event) => {
+    const floor = event.target.closest('#floor-svg');
+    if (floor && roomMeasurements[state.view]?.active && event.detail > 0) {
+      pickMeasurementPoint(state.view, floorCoordinates(event, floor));
+      return;
+    }
     const nudge = event.target.closest('[data-furniture-nudge]');
     if (nudge) {
       const move = furnitureNudges[nudge.dataset.furnitureNudge];
