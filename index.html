@@ -9,12 +9,12 @@
   <link rel="stylesheet" href="/style.css?v=11">
   <link rel="stylesheet" href="/planner.css?v=9">
   <link rel="stylesheet" href="/room3d.css?v=8">
-  <link rel="stylesheet" href="/guide.css?v=8">
+  <link rel="stylesheet" href="/guide.css?v=9">
   <script src="/floorplan.js?v=9" defer></script>
   <script src="/catalogue-specs.js?v=1" defer></script>
   <script src="/planner.js?v=10" defer></script>
   <script src="/room3d.js?v=9" defer></script>
-  <script src="/guide.js?v=9" defer></script>
+  <script src="/guide.js?v=10" defer></script>
   <script src="/shared.js?v=10" defer></script>
   <script src="/quote-export.js?v=12" defer></script>
   <script src="/recommendations.js?v=1" defer></script>
@@ -45,6 +45,7 @@
         <div class="topbar-actions">
           <button type="button" class="secondary" id="shared-open" hidden>공동 작업</button>
           <button type="button" class="secondary" id="guide-open"><span data-icon="help"></span>사용 안내</button>
+          <button type="button" class="secondary" id="guide-video-open" aria-haspopup="dialog">동영상 안내</button>
           <button type="button" class="primary" id="add"><span data-icon="plus"></span><span>상품 링크 추가</span></button>
         </div>
       </header>
@@ -205,6 +206,19 @@
     </form>
   </dialog>
 
+  <dialog id="guide-video-dialog" aria-labelledby="guide-video-title">
+    <div class="dialog-head">
+      <div>
+        <h2 id="guide-video-title">홈페이지 사용 안내 동영상</h2>
+        <p>공동 작업 연결, 견적·배치 편집, 버전 저장과 불러오기 · 무음 · 한국어 자막</p>
+      </div>
+      <button type="button" class="icon-button" data-close="guide-video-dialog" aria-label="닫기"><span data-icon="close"></span></button>
+    </div>
+    <video id="guide-video" controls playsinline preload="none" poster="/assets/guide-tour-poster.webp" aria-label="홈페이지 사용 안내 동영상">
+      <source src="/assets/guide-tour.mp4" type="video/mp4">
+      <a href="/assets/guide-tour.mp4">사용 안내 동영상 열기</a>
+    </video>
+  </dialog>
   <dialog id="backup-dialog" aria-labelledby="backup-title">
     <div class="dialog-head">
       <div><h2 id="backup-title">견적 백업</h2><p>상품 목록, 견적, 저장한 배치안을 파일로 저장하거나 복원합니다.</p></div>

@@ -197,6 +197,8 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def send_head(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/assets/guide-tour.mp4":
+            return self.serve_guide_video()
         if path == "/download/grandparc-layout-local.zip" and self.server.local_package:
             try:
                 archive = self.server.local_package.open("rb")
@@ -222,6 +224,56 @@ class AppHandler(SimpleHTTPRequestHandler):
             return super().send_head()
         self.send_error(404)
         return None
+
+    def serve_guide_video(self):
+        try:
+            video = (APP_DIR / "assets" / "guide-tour.mp4").open("rb")
+        except OSError:
+            self.send_error(404)
+            return None
+
+        with video:
+            size = os.fstat(video.fileno()).st_size
+            start, end = 0, size - 1
+            requested_range = self.headers.get("Range")
+            if requested_range is not None:
+                match = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", requested_range.strip())
+                if match:
+                    first, last = match.groups()
+                    if first:
+                        start = int(first)
+                        if last:
+                            end = min(end, int(last))
+                    elif last:
+                        start = max(0, size - int(last))
+                    else:
+                        match = None
+                if not match or start > end:
+                    self.send_response(416)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
+
+            remaining = end - start + 1
+            self.send_response(206 if requested_range is not None else 200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(remaining))
+            if requested_range is not None:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+
+            if self.command == "GET":
+                video.seek(start)
+                try:
+                    while remaining and (chunk := video.read(min(remaining, 64 * 1024))):
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # The player may cancel a request when it seeks or closes.
+            return None
 
     def json_response(self, status, payload):
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()

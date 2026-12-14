@@ -159,6 +159,9 @@ function moveGuide(delta, finish = false) {
 function bindGuide() {
   try { byId('guide-welcome').hidden = Boolean(localStorage.getItem(guideSeenKey)); } catch { /* Leave the banner hidden. */ }
   byId('guide-open').addEventListener('click', openGuide);
+  const videoDialog = byId('guide-video-dialog');
+  byId('guide-video-open').addEventListener('click', () => videoDialog.showModal());
+  videoDialog.addEventListener('close', () => byId('guide-video').pause());
   byId('guide-welcome-open').addEventListener('click', openGuide);
   byId('guide-welcome-dismiss').addEventListener('click', () => {
     hideGuideWelcome();
