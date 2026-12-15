@@ -161,6 +161,7 @@ main { min-width: 0; }
 .quote-empty { margin: 5px 7px; color: var(--muted); font-size: 10px; }
 .quote-row h4 { margin: 0; font-size: 12px; font-weight: 750; letter-spacing: -.025em; }
 .quote-row p { margin: 1px 0 0; color: var(--muted); font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quote-extra-costs { margin: 3px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .stepper { display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .stepper button { display: grid; place-items: center; color: var(--green); border: 0; min-height: 26px; width: 21px; padding: 0; background: #fff; }
 .stepper button:hover { background: var(--sage); }
@@ -201,6 +202,21 @@ dialog::backdrop { background: #1c302975; }
 .fetch-row { display: flex; gap: 7px; }
 .fetch-row input { flex: 1; }
 .form-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.extra-cost-fieldset { min-width: 0; margin: 0 0 12px; padding: 8px 10px 10px; border: 1px solid var(--line); border-radius: 7px; }
+.extra-cost-fieldset legend { color: var(--green-dark); font-size: 12px; font-weight: 700; }
+.extra-cost-fieldset p { margin: 0 0 8px; }
+.extra-cost-rows { display: grid; gap: 6px; }
+.extra-cost-rows:not(:empty) { margin-bottom: 8px; }
+.extra-cost-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; align-items: center; gap: 5px; }
+.extra-cost-row input { min-width: 0; width: 100%; min-height: 36px; padding: 6px 7px; border: 1px solid #d8e0d6; border-radius: 7px; background: #fdfefa; color: var(--text); font-size: 13px; }
+.extra-cost-row .icon-button { min-height: 36px; width: 34px; }
+.mat-extra-cost-form { display: grid; gap: 7px; padding-top: 7px; }
+.mat-extra-cost-form button { min-height: 34px; padding-inline: 8px; font-size: 11px; }
+.mat-extra-cost-form > button { justify-self: start; }
+@media (max-width: 690px) {
+  .extra-cost-row input { font-size: 16px; }
+  .extra-cost-row .icon-button, .mat-extra-cost-form button, #product-form [data-cost-action] { min-height: 44px; }
+}
 .image-fields { margin-bottom: 12px; }
 .image-status { margin: -6px 0 9px; }
 .product-image-preview { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }

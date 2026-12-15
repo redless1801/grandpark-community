@@ -139,16 +139,48 @@ function quoteItems(category, data = state) {
   });
 }
 
+function normalizeExtraCosts(entries) {
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry) => {
+    const name = typeof entry?.name === 'string' ? entry.name.trim().slice(0, 60) : '';
+    const amount = validInt(entry?.amount, 0, 1_000_000_000, null);
+    return name && amount !== null ? [{ name, amount }] : [];
+  });
+}
+
+function sumExtraCosts(entries) {
+  return entries.reduce((total, { amount }) => total + amount, 0);
+}
+
+function legacyInstallationFee(value, vendor) {
+  // The original catalogue automatically applied this fee to the Soriana mat.
+  return vendor === matVendorId && value === 300_000 ? 0 : validInt(value, 0, 1_000_000_000, 0);
+}
+
+function productExtraCosts(product) {
+  if (Array.isArray(product.extraCosts)) return normalizeExtraCosts(product.extraCosts);
+  const shipping = validInt(product.shipping, 0, 1_000_000_000, 0);
+  const installation = legacyInstallationFee(product.installation, product.id);
+  return [
+    ...(shipping ? [{ name: '배송비', amount: shipping }] : []),
+    ...(installation ? [{ name: '시공비', amount: installation }] : []),
+  ];
+}
+
+function matExtraCosts(mat, products = state.products) {
+  return mat.extraCosts ?? products.find(({ id }) => id === mat.vendor)?.extraCosts ?? [];
+}
+
 function quoteGroup(category) {
   const lines = quoteItems(category);
   const mat = state.planner.mat;
   if (category === 'mat' && mat.active) {
     const vendor = state.products.find((entry) => entry.id === mat.vendor);
     lines.push({
-      productId: matPlanLine, count: purchaseQuantity(mat), installation: mat.installation,
+      productId: matPlanLine, count: purchaseQuantity(mat),
       product: {
         name: `${vendor ? vendor.name : '시공 매트'} · ${mat.width} × ${mat.depth} cm`,
-        price: mat.price, shipping: matShippingFee(mat), store: vendor?.store, url: vendor?.url, note: vendor?.note,
+        price: mat.price, extraCosts: matExtraCosts(mat), store: vendor?.store, url: vendor?.url, note: vendor?.note,
         date: vendor?.price === mat.price ? vendor?.date : '',
       },
     });
@@ -156,12 +188,12 @@ function quoteGroup(category) {
   return lines;
 }
 
-function lineShipping(line) {
-  return line.count > 0 ? line.product.shipping ?? 0 : 0;
+function lineExtraCosts(line) {
+  return line.count > 0 ? line.product.extraCosts ?? [] : [];
 }
 
 function linePrice(line) {
-  return (line.product.price ?? 0) * line.count + (line.installation ?? 0) + lineShipping(line);
+  return (line.product.price ?? 0) * line.count + sumExtraCosts(lineExtraCosts(line));
 }
 
 function quotePriceMissing(line) {
@@ -180,7 +212,7 @@ function summarizeQuote(keys) {
   const lines = keys.flatMap(quoteGroup);
   return {
     total: lines.reduce((sum, line) => sum + linePrice(line), 0),
-    shipping: lines.reduce((sum, line) => sum + lineShipping(line), 0),
+    extraTotal: lines.reduce((sum, line) => sum + sumExtraCosts(lineExtraCosts(line)), 0),
     missing: lines.filter(quotePriceMissing).length,
     seats: lines.reduce((sum, line) => sum + line.count * (line.product.seats || 0), 0),
   };
@@ -249,18 +281,19 @@ function normalizeProductModel(model) {
 }
 
 function normalizeProduct(p) {
+  const note = String(p.note || '').slice(0, 300);
   return {
     id: String(p.id).slice(0, 100), name: String(p.name || '').slice(0, 180),
     store: String(p.store || '').slice(0, 65), url: webUrl(p.url),
     price: Number.isInteger(p.price) && p.price >= 0 && p.price <= 1_000_000_000 ? p.price : null,
-    shipping: validInt(p.shipping, 0, 1_000_000_000, 0),
+    extraCosts: productExtraCosts(p),
     category: validCategory(p.category) ? p.category : 'pending', image: imageUrl(p.image || ''),
     seats: Object.hasOwn(studyItems, p.category) ? Math.max(1, Math.min(99, quantity(p.seats, 4))) : 0,
-    model: normalizeProductModel(p.model), note: String(p.note || '').slice(0, 300),
+    model: normalizeProductModel(p.model),
+    note: p.id === matVendorId ? note.replace(/\s*·\s*시공비 300,000원 별도 \(제공 견적\)/, '') : note,
     date: /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : '',
     source: ['shared', 'research'].includes(p.source) ? p.source : 'added',
     ...(p.id === matVendorId ? {
-      installation: validInt(p.installation, 0, 1_000_000_000, 300_000),
       matWidth: validInt(p.matWidth, 20, 1180, initial.products.find((product) => product.id === matVendorId)?.matWidth),
       matDepth: validInt(p.matDepth, 20, 1180, initial.products.find((product) => product.id === matVendorId)?.matDepth),
     } : {}),
@@ -285,7 +318,7 @@ function normalizeState(data) {
   if (Object.hasOwn(studyModes, data.studyMode)) result.studyMode = data.studyMode;
   if (Object.hasOwn(views, data.view)) result.view = data.view;
   result.panel = ['layout', 'scene'].includes(data.panel) ? data.panel : 'quote';
-  result.planner = normalizePlanner(data.planner);
+  result.planner = normalizePlanner(data.planner, result.products);
   const oldLines = Array.isArray(data.quoteLines) ? data.quoteLines : Object.entries({ ...libraryItems, ...studyItems })
     .filter(([key]) => key !== 'mat' || !result.planner.mat.active)
     .map(([key, item]) => ({
@@ -309,13 +342,12 @@ function normalizeState(data) {
 function metrics() {
   const library = summarizeQuote(quoteCategories('library'));
   const study = summarizeQuote(quoteCategories('study'));
-  const fees = [state.planner.mat.active ? '매트 시공비 포함' : '',
-    library.shipping + study.shipping > 0 ? `배송비 ${money(library.shipping + study.shipping)} 포함` : '등록된 금액 기준'].filter(Boolean);
+  const extraTotal = library.extraTotal + study.extraTotal;
   const includedItems = Object.keys(libraryItems).filter((key) => quoteGroup(key).some((line) => line.count && line.product.price != null)).length;
   const rows = [
     ['book', '작은도서관 견적', library.total, `${includedItems}개 품목 가격 반영`],
     ['desk', '스터디룸 견적', study.total, studyModes[state.studyMode].label],
-    ['total', '전체 예상 비용', library.total + study.total, fees.join(' · ')],
+    ['total', '전체 예상 비용', library.total + study.total, extraTotal ? `기타 비용 ${money(extraTotal)} 포함` : '등록된 금액 기준'],
   ];
   byId('metrics').innerHTML = rows.map(([kind, label, value, caption]) =>
     `<article class="metric ${kind === 'total' ? 'metric-total' : ''}">
@@ -359,9 +391,9 @@ function productCard(product) {
 function scenarioPrice(product) {
   const seats = product.seats || 4;
   const needed = Math.ceil(8 / seats);
-  const shipping = product.shipping ?? 0;
-  const price = product.price === null ? '가격 미확인' : money(product.price * needed + shipping);
-  return `<div class="scenario-price"><span>${seats}인용 × ${needed}개${shipping ? ' · 배송비 포함' : ''}</span><strong>${price}</strong></div>`;
+  const extra = sumExtraCosts(product.extraCosts ?? []);
+  const price = product.price === null ? '가격 미확인' : money(product.price * needed + extra);
+  return `<div class="scenario-price"><span>${seats}인용 × ${needed}개${extra ? ' · 기타 비용 포함' : ''}</span><strong>${price}</strong></div>`;
 }
 
 function catalogHead(heading, description, length) {
@@ -442,15 +474,16 @@ function pendingCatalog() {
 }
 
 function quoteRow(line, categoryLabel = '') {
-  const { productId, product, count, installation } = line;
+  const { productId, product, count } = line;
   const key = esc(productId);
   const name = esc(product.name);
   const detail = [categoryLabel, product.price == null ? '단가 미확인' : money(product.price),
-    product.seats ? `${product.seats}인용` : '',
-    installation === undefined ? '' : `시공비 ${money(installation)}`,
-    product.shipping ? `배송비 ${money(product.shipping)} / 주문` : ''].filter(Boolean).join(' · ');
+    product.seats ? `${product.seats}인용` : ''].filter(Boolean).join(' · ');
+  const costs = product.extraCosts ?? [];
   return `<div class="quote-row" data-line="${key}">
-    <div><h4>${name}</h4><p>${detail}</p></div>
+    <div><h4>${name}</h4><p>${esc(detail)}</p>
+      ${costs.length ? `<ul class="quote-extra-costs" aria-label="기타 비용">${costs.map(({ name, amount }) =>
+        `<li>${esc(name)} ${money(amount)}</li>`).join('')}</ul>` : ''}</div>
     <div class="stepper" role="group" aria-label="${name} 수량">
       <button type="button" data-step="${key}" data-delta="-1" aria-label="${name} 수량 줄이기">${icon('minus')}</button>
       <input aria-label="${name} 수량" type="number" min="0" max="9999" step="1" inputmode="numeric" value="${count}" data-quantity="${key}">
@@ -499,12 +532,12 @@ function scopeForQuote() {
 
 function quoteDetails() {
   const scope = scopeForQuote();
-  const { missing, seats, shipping } = summarizeQuote(quoteCategories(scope));
+  const { missing, seats, extraTotal } = summarizeQuote(quoteCategories(scope));
   const excluded = missing ? `단가 미확인 ${missing}개 상품 자재비 제외` : '';
-  const delivery = shipping ? `배송비 ${money(shipping)} 포함` : '';
+  const extras = extraTotal ? `기타 비용 ${money(extraTotal)} 포함` : '';
   const details = scope === 'library'
-    ? [excluded, state.planner.mat.active ? '매트 시공비 포함' : '', delivery]
-    : [`현재 ${seats}석 / 목표 8석`, excluded, delivery, '옵션·설치비 별도'];
+    ? [excluded, extras]
+    : [`현재 ${seats}석 / 목표 8석`, excluded, extras];
   return { text: details.filter(Boolean).join(' · '), attention: Boolean(missing || (scope === 'study' && seats !== 8)) };
 }
 
@@ -519,7 +552,7 @@ function quotePanel() {
     </button>
     <div id="quote-body">
     <div class="quote-head"><span class="metric-icon">${icon('total')}</span><div>
-    <h2>${views[scope]} 견적</h2><p>상품가 · 시공비 · 배송비</p></div>
+    <h2>${views[scope]} 견적</h2><p>상품가 · 기타 비용</p></div>
     <div class="quote-actions">
       <button type="button" class="secondary quote-export-button" id="recommendations-open">추천 견적</button>
       <button type="button" class="secondary quote-export-button" id="quote-export-open">${icon('download')} 견적 내보내기</button>
@@ -637,6 +670,58 @@ function seatsVisibility() {
   modelFields.querySelectorAll('input').forEach((input) => { input.disabled = modelFields.hidden; });
 }
 
+function extraCostRow({ name = '', amount = '' } = {}) {
+  return `<div class="extra-cost-row" data-cost-row>
+    <input type="text" class="extra-cost-name" aria-label="비용 항목 이름" placeholder="예: 배송비, 시공비" value="${esc(name)}" maxlength="60" required>
+    <input type="number" aria-label="금액 (원)" placeholder="금액 (원)" value="${amount}" min="0" max="1000000000" step="1" required>
+    <button type="button" class="icon-button" data-cost-action="remove" aria-label="비용 항목 삭제">${icon('close')}</button>
+  </div>`;
+}
+
+function extraCostControls(costs) {
+  return `<div data-cost-editor>
+    <div class="extra-cost-rows" data-cost-rows>${costs.map(extraCostRow).join('')}</div>
+    <button type="button" class="secondary" data-cost-action="add">${icon('plus')}비용 추가</button>
+  </div>`;
+}
+
+function readExtraCosts(form) {
+  const costs = [];
+  for (const row of form.querySelectorAll('[data-cost-row]')) {
+    const [nameInput, amountInput] = row.querySelectorAll('input');
+    const name = nameInput.value.trim();
+    if (!name) {
+      nameInput.setCustomValidity('비용 항목 이름을 입력하세요.');
+      nameInput.reportValidity();
+      return null;
+    }
+    costs.push({ name, amount: amountInput.valueAsNumber });
+  }
+  return costs;
+}
+
+function bindExtraCostEditor() {
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-cost-action]');
+    if (!button) return;
+    const editor = button.closest('[data-cost-editor]');
+    const rows = editor.querySelector('[data-cost-rows]');
+    if (button.dataset.costAction === 'add') {
+      rows.insertAdjacentHTML('beforeend', extraCostRow());
+      rows.lastElementChild.querySelector('input').focus();
+    } else {
+      const row = button.closest('[data-cost-row]');
+      const focus = (row.nextElementSibling ?? row.previousElementSibling)?.querySelector('input') ??
+        editor.querySelector('[data-cost-action="add"]');
+      row.remove();
+      focus.focus();
+    }
+  });
+  document.addEventListener('input', (event) => {
+    if (event.target.matches('.extra-cost-name')) event.target.setCustomValidity('');
+  });
+}
+
 function openEditor(product) {
   const category = product?.category || (state.view === 'study' ? studyCategories()[0] : state.view === 'library' && filter !== 'all' ? filter : 'pending');
   editor = { id: product?.id, image: imageUrl(product?.image || ''), request: null, fetching: false, uploading: false, imageVersion: 0 };
@@ -646,7 +731,9 @@ function openEditor(product) {
   byId('product-name').value = product?.name || '';
   byId('product-store').value = product?.store || '';
   byId('product-price').value = product?.price ?? '';
-  byId('product-shipping').value = product?.shipping || '';
+  const mat = state.planner.mat;
+  const costs = product && product.id === mat.vendor ? matExtraCosts(mat) : product?.extraCosts ?? [];
+  byId('product-extra-costs').innerHTML = extraCostControls(costs);
   byId('product-category').value = category;
   byId('product-seats').value = product?.seats || 4;
   byId('product-note').value = product?.note || '';
@@ -746,7 +833,8 @@ function addProduct(event) {
   const category = byId('product-category').value;
   const priceValue = byId('product-price').value;
   const price = priceValue === '' ? null : Number(priceValue);
-  const shipping = Number(byId('product-shipping').value);
+  const extraCosts = readExtraCosts(event.currentTarget);
+  if (!extraCosts) return;
   const seats = Object.hasOwn(studyItems, category) ? Number(byId('product-seats').value) : 0;
   const name = byId('product-name').value.trim() || `${new URL(url).hostname} 상품 링크`;
   const model = Object.fromEntries(Object.keys(modelDimensions).map((key) => [key, Number(byId(`model-${key}`).value)]));
@@ -757,16 +845,18 @@ function addProduct(event) {
     store: byId('product-store').value.trim() || new URL(url).hostname,
     image: imageUrl(byId('product-image').value.trim() || editor.image),
     note: byId('product-note').value.trim(),
-    price, shipping, date: price === null ? '' : price === previous?.price && previous.date ? previous.date : today(),
+    price, extraCosts, date: price === null ? '' : price === previous?.price && previous.date ? previous.date : today(),
     source: previous?.source || 'added',
     ...(previous?.id === matVendorId ? {
-      installation: previous.installation, matWidth: previous.matWidth, matDepth: previous.matDepth,
+      matWidth: previous.matWidth, matDepth: previous.matDepth,
     } : {}),
   };
   const before = {
     products: [...state.products], quoteLines: [...state.quoteLines],
     view: state.view, panel: state.panel, studyMode: state.studyMode,
   };
+  const mat = state.planner.mat;
+  const previousMatCosts = mat.extraCosts;
   if (previous) {
     const index = state.products.indexOf(previous);
     state.products[index] = product;
@@ -774,11 +864,13 @@ function addProduct(event) {
   } else {
     state.products.unshift(product);
   }
+  if (product.id === mat.vendor) mat.extraCosts = null;
   state.view = category === 'pending' ? 'pending' : Object.hasOwn(studyItems, category) ? 'study' : 'library';
   state.panel = 'quote';
   if (state.view === 'study' && state.studyMode !== 'mixed') state.studyMode = category;
   if (!save()) {
     Object.assign(state, before);
+    mat.extraCosts = previousMatCosts;
     setFetchStatus('브라우저 저장 공간이 부족해 상품을 저장하지 못했습니다.', true);
     return;
   }
@@ -1027,6 +1119,7 @@ async function start() {
     <optgroup label="스터디룸">${Object.entries(studyItems).map(([key, item]) =>
     `<option value="${key}">${item.label}</option>`).join('')}</optgroup>`;
   bindEvents();
+  bindExtraCostEditor();
   bindPlanner();
   bindRoomScene();
   bindGuide();

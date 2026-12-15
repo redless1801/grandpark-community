@@ -16,7 +16,7 @@ function normalizeRecommendations(values, products) {
     const name = String(entry.name || '').slice(0, 60);
     const lines = entry.lines.slice(0, 60).filter((line) => ids.has(line?.productId) && quantity(line.count))
       .map(({ productId, count }) => ({ productId, count: quantity(count) }));
-    return [{ id: entry.id, name, lines, mat: normalizeMat(entry.mat) }];
+    return [{ id: entry.id, name, lines, mat: normalizeMat(entry.mat, products) }];
   });
 }
 
@@ -26,12 +26,11 @@ function recommendationTotal(entry) {
   }));
   if (rows.some(({ product }) => product?.price == null) || entry.mat.price == null) return null;
   const sheets = purchaseQuantity(entry.mat);
-  const installation = entry.mat.installation;
-  const matShipping = sheets > 0 ? matShippingFee(entry.mat) : 0;
-  const shipping = rows.reduce((value, line) => value + lineShipping(line), matShipping);
-  const total = rows.reduce((value, line) => value + linePrice(line), sheets * entry.mat.price + installation + matShipping);
+  const matExtras = sheets > 0 ? sumExtraCosts(matExtraCosts(entry.mat)) : 0;
+  const extraTotal = rows.reduce((value, line) => value + sumExtraCosts(lineExtraCosts(line)), matExtras);
+  const total = rows.reduce((value, line) => value + linePrice(line), sheets * entry.mat.price + matExtras);
   const seats = rows.reduce((value, { count, product }) => value + count * (product.seats || 0), 0);
-  return { total, rows, sheets, installation, shipping, seats,
+  return { total, rows, sheets, extraTotal, seats,
     unverified: rows.filter(({ product }) => catalogueDimensions(product).filter(Number.isFinite).length < 3).length };
 }
 
@@ -58,7 +57,7 @@ function buildRecommendations() {
     ...(extras.length === 3 ? extras.map((product) => [product, 1]) : [[other, 3]])];
   const mat = normalizeMat({
     ...state.planner.mat, active: true, vendor: vendor.id, width: vendor.matWidth ?? 100, depth: vendor.matDepth ?? 100,
-    price: vendor.price, installation: vendor.installation ?? 300_000, shipping: null, purchase: null, mode: 'cut',
+    price: vendor.price, extraCosts: null, purchase: null, mode: 'cut',
   });
   return recommendationTemplates.flatMap(({ id, name, tables }) => {
     const choices = tables.map(([productId, count]) => [products.find((product) => product.id === productId), count]);
@@ -76,8 +75,8 @@ function renderRecommendations() {
     if (!summary) return '<p>' + esc(entry.name) + ' · 품목이나 단가를 다시 확인하세요.</p>';
     const lines = summary.rows.map(({ product, count }) => '<li>' + esc(product.name) + ' × ' + count + '</li>').join('');
     return '<section class="recommendation"><h3>' + esc(entry.name) + '</h3><strong>' + money(summary.total) +
-      '</strong><p>스터디룸 ' + summary.seats + '석 · 매트 ' + summary.sheets + '장 · 시공비 ' + money(summary.installation) +
-      (summary.shipping ? ' · 배송비 ' + money(summary.shipping) : '') +
+      '</strong><p>스터디룸 ' + summary.seats + '석 · 매트 ' + summary.sheets + '장' +
+      (summary.extraTotal ? ' · 기타 비용 ' + money(summary.extraTotal) : '') +
       (summary.unverified ? ' · 규격 추가 확인 ' + summary.unverified + '종' : '') +
       '</p><details><summary>구성 품목 보기</summary><ul>' + lines + '</ul></details><button type="button" class="secondary" data-load-recommendation="' +
       esc(entry.id) + '"' + (summary.total > recommendationBudget ? ' disabled' : '') + '>이 견적 적용</button></section>';

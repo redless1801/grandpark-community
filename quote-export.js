@@ -16,11 +16,11 @@ function quoteExportReport() {
   const site = byId('quote-export-site').value || 'all';
   const scopes = scope === 'both' ? ['library', 'study'] : [scope];
   const lines = scopes.flatMap((room) => quoteCategories(room).flatMap((category) =>
-    quoteGroup(category).filter((line) => line.count > 0 || line.installation > 0).map((line) => ({
-      ...line, room: views[room], category: categories[category].label,
-      installation: line.installation ?? 0, shipping: lineShipping(line), subtotal: linePrice(line),
-      missing: quotePriceMissing(line),
-    }))));
+    quoteGroup(category).filter((line) => line.count > 0).map((line) => {
+      const extraCosts = lineExtraCosts(line);
+      return { ...line, room: views[room], category: categories[category].label,
+        extraCosts, extraTotal: sumExtraCosts(extraCosts), subtotal: linePrice(line), missing: quotePriceMissing(line) };
+    })));
   const sites = quoteSiteGroups(lines);
   const groups = site === 'all' ? sites : sites.filter((group) => group.key === site);
   return {
@@ -31,7 +31,7 @@ function quoteExportReport() {
     details: byId('quote-export-details').checked,
     date: today(), sites, groups,
     total: groups.reduce((value, group) => value + group.subtotal, 0),
-    shipping: groups.reduce((value, group) => value + group.items.reduce((sum, line) => sum + line.shipping, 0), 0),
+    extraTotal: groups.reduce((value, group) => value + group.items.reduce((sum, line) => sum + line.extraTotal, 0), 0),
     missing: groups.reduce((value, group) => value + group.missing, 0),
     count: groups.reduce((value, group) => value + group.items.length, 0),
   };
@@ -45,9 +45,9 @@ function updateQuoteExport(refreshSites = false) {
     select.replaceChildren(new Option('전체 사이트', 'all'), ...sites.map(({ key, label }) => new Option(label, key)));
     if (sites.some(({ key }) => selected === key)) select.value = selected;
   }
-  const { count, total, missing, shipping } = quoteExportReport();
+  const { count, total, missing, extraTotal } = quoteExportReport();
   byId('quote-export-summary').textContent = count
-    ? `${count}개 품목 · 합계 ${money(total)}${shipping ? ` · 배송비 ${money(shipping)} 포함` : ''}${missing ? ` · 단가 미확인 ${missing}건 제외` : ''}`
+    ? `${count}개 품목 · 합계 ${money(total)}${extraTotal ? ` · 기타 비용 ${money(extraTotal)} 포함` : ''}${missing ? ` · 단가 미확인 ${missing}건 제외` : ''}`
     : '내보낼 견적이 없습니다. 구매 견적에서 상품과 수량을 선택하세요.';
   byId('quote-export-download').disabled = !count;
   byId('quote-export-error').hidden = true;
@@ -153,18 +153,19 @@ function quoteHtml(report) {
       <div class="table-scroll" role="region" aria-labelledby="site-${index}" tabindex="0">
         <table aria-labelledby="site-${index}">
           <thead><tr><th scope="col">품목 및 상품명</th><th scope="col">수량</th>
-            <th scope="col">단가</th><th scope="col">시공비</th><th scope="col">배송비</th><th scope="col">소계</th></tr></thead>
+            <th scope="col">단가</th><th scope="col">기타 비용</th><th scope="col">소계</th></tr></thead>
           ${group.items.map((line) => {
-            const { product, room, category, count, installation, shipping } = line;
+            const { product, room, category, count, extraCosts } = line;
             const details = report.details ? quoteHtmlDetails(product) : '';
             return `<tbody><tr class="item">
               <th scope="row"><small>${esc(room)} · ${esc(category)}</small>${esc(product.name)}</th>
               <td><span class="mobile-label" aria-hidden="true">수량</span>${koreanNumber.format(count)}</td>
               <td><span class="mobile-label" aria-hidden="true">단가</span>${product.price == null ? '미확인' : money(product.price)}</td>
-              <td><span class="mobile-label" aria-hidden="true">시공비</span>${installation ? money(installation) : '—'}</td>
-              <td><span class="mobile-label" aria-hidden="true">배송비</span>${shipping ? money(shipping) : '—'}</td>
+              <td class="item-extras"><span class="mobile-label" aria-hidden="true">기타 비용</span>
+                <div>${extraCosts.length ? extraCosts.map(({ name, amount }) =>
+                  `<span>${esc(name)} ${money(amount)}</span>`).join('') : '—'}</div></td>
               <td><span class="mobile-label" aria-hidden="true">소계</span>${quoteLinePrice(line)}</td>
-            </tr>${details ? `<tr><td colspan="6">${details}</td></tr>` : ''}</tbody>`;
+            </tr>${details ? `<tr><td colspan="5">${details}</td></tr>` : ''}</tbody>`;
           }).join('')}
         </table>
       </div>
@@ -203,6 +204,8 @@ function quoteHtml(report) {
     tbody th { font-weight: 650; overflow-wrap: anywhere; }
     tbody th small { display: block; }
     tbody td:not([colspan]) { white-space: nowrap; }
+    tbody td.item-extras { white-space: normal; overflow-wrap: anywhere; }
+    .item-extras span:not(.mobile-label) { display: block; }
     dl { margin: 0 0 5px; padding: 9px 12px; background: #f4f6f2; }
     dl div + div { margin-top: 4px; }
     dl div { display: grid; grid-template-columns: minmax(68px, max-content) minmax(0, 1fr); gap: 8px; }
@@ -243,12 +246,12 @@ function quoteHtml(report) {
     </header>
     <div class="total">
       <span>예상 합계</span><strong>${money(report.total)}</strong><small>${report.count}개 품목</small>
-      ${report.shipping ? `<p>배송비 ${money(report.shipping)} 포함</p>` : ''}
+      ${report.extraTotal ? `<p>기타 비용 ${money(report.extraTotal)} 포함</p>` : ''}
       ${report.missing ? `<p>단가 미확인 ${report.missing}건의 자재비는 합계에서 제외됩니다.</p>` : ''}
     </div>
     ${groups}
     ${layouts}
-    <footer>입력한 배송비를 포함했습니다. 별도 옵션은 판매처 조건을 확인하세요.</footer>
+    <footer>입력한 기타 비용을 포함했습니다. 별도 옵션은 판매처 조건을 확인하세요.</footer>
   </main>
 </body>
 </html>`;
@@ -262,8 +265,8 @@ const reportInk = '#26352c';
 const reportGreen = '#315643';
 const reportMuted = '#536559';
 const reportRule = '#e1e8e1';
-const reportColumnEnds = [407, 488, 570, 652, 747];
-const reportColumnTitles = ['수량', '단가 (원)', '시공비 (원)', '배송비 (원)', '소계 (원)'];
+const reportColumnEnds = [444, 548, 647, 747];
+const reportColumnTitles = ['수량', '단가 (원)', '기타 비용 (원)', '소계 (원)'];
 
 function wrapReportText(context, value, width) {
   return String(value).split('\n').flatMap((paragraph) => {
@@ -310,7 +313,7 @@ function quoteReportPages(report) {
       align: options.align || 'left', link: options.link, width: measured * fitted / size });
   };
   const columns = (values, baseline, size, color) => values.forEach((value, index) =>
-    text(value, reportColumnEnds[index], baseline, size, color, { align: 'right', width: 75 }));
+    text(value, reportColumnEnds[index], baseline, size, color, { align: 'right', width: 93 }));
   const newPage = (layout) => {
     page = [];
     pages.push(page);
@@ -332,7 +335,7 @@ function quoteReportPages(report) {
     rectangle(reportMargin, 146, reportWidth - reportMargin * 2, 64, '#ebf2ec');
     text(`예상 합계  ·  ${report.count}개 품목`, reportMargin + 15, 176, 15, reportGreen);
     text(money(report.total), reportWidth - reportMargin - 15, 183, 27, reportGreen, { align: 'right' });
-    const notes = [report.shipping ? `배송비 ${money(report.shipping)} 포함` : '',
+    const notes = [report.extraTotal ? `기타 비용 ${money(report.extraTotal)} 포함` : '',
       report.missing ? `단가 미확인 ${report.missing}건의 자재비 제외` : ''].filter(Boolean).join(' · ');
     if (notes) text(notes, reportMargin + 15, 196, 12, reportMuted);
     rectangle(reportMargin, 223, reportWidth - reportMargin * 2, 33, '#f3f6f3');
@@ -352,17 +355,19 @@ function quoteReportPages(report) {
     let continued = false;
     for (const line of group.items) {
       const { product } = line;
-      const title = wrapped(product.name, 300, 16);
-      const descriptions = report.details ? [
-        [product.store && product.store !== group.label ? `판매처  ${product.store}` : '', ''],
-        [quoteSpecifications(product), ''],
-        [product.note ? `옵션·배송 메모  ${product.note}` : '', ''],
-        [product.date ? `가격 확인일  ${product.date}` : '', ''],
-        [webUrl(product.url), webUrl(product.url)],
-      ].flatMap(([value, link]) => value ? wrapped(value, 685, 13).map((part) => ({ part, link })) : []) : [];
-      const height = Math.max(55, 35 + title.length * 19) + descriptions.length * 18 + (descriptions.length ? 6 : 0);
-      const needsHeading = !continued || y + height > 1050;
-      if (y + height + (needsHeading ? 35 : 0) > 1050) {
+      const title = wrapped(product.name, 335, 16);
+      const descriptions = [
+        ...line.extraCosts.map(({ name, amount }) => [`${name}  ${money(amount)}`, '']),
+        ...(report.details ? [
+          [product.store && product.store !== group.label ? `판매처  ${product.store}` : '', ''],
+          [quoteSpecifications(product), ''],
+          [product.note ? `옵션·배송 메모  ${product.note}` : '', ''],
+          [product.date ? `가격 확인일  ${product.date}` : '', ''],
+          [webUrl(product.url), webUrl(product.url)],
+        ] : []),
+      ].flatMap(([value, link]) => value ? wrapped(value, 685, 13).map((part) => ({ part, link })) : []);
+      const rowHeight = Math.max(55, 35 + title.length * 19);
+      if (y + rowHeight + (descriptions.length ? 18 : 0) + (continued ? 0 : 35) > 1050) {
         newPage();
         siteHeading(group, continued);
       } else if (!continued) {
@@ -372,13 +377,20 @@ function quoteReportPages(report) {
       title.forEach((part, index) => text(part, reportMargin + 10, y + 39 + index * 19, 16));
       const number = (value) => koreanNumber.format(value);
       columns([number(line.count), product.price == null ? '미확인' : number(product.price),
-        line.installation ? number(line.installation) : '–',
-        line.shipping ? number(line.shipping) : '–',
+        line.extraCosts.length ? number(line.extraTotal) : '–',
         line.missing ? line.subtotal ? `${number(line.subtotal)}+` : '미산정' : number(line.subtotal)], y + 36, 15, reportInk);
-      const detailStart = y + Math.max(55, 35 + title.length * 19);
-      descriptions.forEach(({ part, link }, index) => text(part, reportMargin + 10, detailStart + index * 18, 13,
-        link ? '#245c83' : reportMuted, { link }));
-      y += height;
+      y += rowHeight;
+      for (const { part, link } of descriptions) {
+        if (y + 18 > 1050) {
+          newPage();
+          siteHeading(group, true);
+          text(`${product.name} · 계속`, reportMargin + 10, y + 17, 15, reportGreen, { width: 685 });
+          y += 37;
+        }
+        text(part, reportMargin + 10, y, 13, link ? '#245c83' : reportMuted, { link });
+        y += 18;
+      }
+      if (descriptions.length) y += 6;
       rectangle(reportMargin, y - 2, reportWidth - reportMargin * 2, 1, reportRule);
       continued = true;
     }
@@ -390,7 +402,7 @@ function quoteReportPages(report) {
   pages.forEach((commands, index) => {
     page = commands;
     rectangle(reportMargin, 1071, reportWidth - reportMargin * 2, 1, reportRule);
-    text('금액은 원화 기준이며 입력한 배송비를 포함합니다. 별도 옵션은 판매처에 확인하세요.', reportMargin, 1094, 12, reportMuted);
+    text('금액은 원화 기준이며 입력한 기타 비용을 포함합니다. 별도 옵션은 판매처에 확인하세요.', reportMargin, 1094, 12, reportMuted);
     text(`${index + 1} / ${pages.length}`, reportWidth - reportMargin, 1094, 12, reportMuted, { align: 'right' });
   });
   return pages;
@@ -459,14 +471,14 @@ async function quoteWorkbook(report) {
   const sheet = workbook.addWorksheet('품목별 견적', { views: [{ state: 'frozen', ySplit: 1 }] });
   const columns = [
     ['구매 사이트', 18], ['공간', 16], ['품목', 19], ['상품명', 48], ['수량', 9],
-    ['단가 (원)', 15], ['시공비 (원)', 15], ['배송비 (원)', 15], ['소계 (원)', 16], ['가격 상태', 18],
+    ['단가 (원)', 15], ['기타 비용 (원)', 15], ['소계 (원)', 16], ['가격 상태', 18], ['기타 비용 내역', 35],
   ];
   if (report.details) columns.push(['판매처', 20], ['사양', 32], ['옵션·배송 메모', 53], ['가격 확인일', 15], ['구매 링크', 51]);
   sheet.columns = columns.map(([header, width]) => ({ header, width }));
   sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: report.count + 1, column: columns.length } };
-  for (const group of report.groups) for (const { product, room, category, count, installation, shipping, subtotal, missing } of group.items) {
-    const data = [group.label, room, category, product.name, count, product.price ?? null, installation, shipping, subtotal,
-      missing ? '단가 미확인' : '확인'];
+  for (const group of report.groups) for (const { product, room, category, count, extraCosts, extraTotal, subtotal, missing } of group.items) {
+    const data = [group.label, room, category, product.name, count, product.price ?? null, extraTotal, subtotal,
+      missing ? '단가 미확인' : '확인', extraCosts.map(({ name, amount }) => `${name} ${money(amount)}`).join('\n')];
     if (report.details) {
       const url = webUrl(product.url);
       data.push(product.store || '', quoteSpecifications(product), product.note || '', product.date || '',
@@ -474,10 +486,10 @@ async function quoteWorkbook(report) {
     }
     const row = sheet.addRow(data);
     if (report.details && webUrl(product.url)) row.getCell(columns.length).font = { color: { argb: 'FF245C83' }, underline: true };
-    const estimatedLines = Math.max(product.name.length / 25, report.details ? (product.note || '').length / 26 : 0);
+    const estimatedLines = Math.max(product.name.length / 25, extraCosts.length, report.details ? (product.note || '').length / 26 : 0);
     row.height = Math.max(27, Math.min(180, Math.ceil(estimatedLines) * 15 + 8));
   }
-  [6, 7, 8, 9].forEach((index) => { sheet.getColumn(index).numFmt = '#,##0"원"'; });
+  [6, 7, 8].forEach((index) => { sheet.getColumn(index).numFmt = '#,##0"원"'; });
 
   const summary = workbook.addWorksheet('사이트별 합계');
   summary.columns = [{ width: 26 }, { width: 16 }, { width: 24 }, { width: 22 }];
@@ -488,7 +500,7 @@ async function quoteWorkbook(report) {
   summary.addRow(['구매 사이트', '품목 수', '단가 미확인', '소계 (원)']);
   report.groups.forEach(({ label, items, missing, subtotal }) => summary.addRow([label, items.length, missing, subtotal]));
   const total = summary.addRow(['예상 합계', report.count, report.missing, report.total]);
-  if (report.shipping) summary.addRow(['합계에 포함된 배송비', '', '', report.shipping]);
+  if (report.extraTotal) summary.addRow(['합계에 포함된 기타 비용', '', '', report.extraTotal]);
   summary.getColumn(4).numFmt = '#,##0"원"';
   summary.addRow(['단가 미확인 품목의 자재비는 합계에서 제외됩니다.']);
   summary.mergeCells(`A${summary.rowCount}:D${summary.rowCount}`);

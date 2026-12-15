@@ -109,8 +109,8 @@ const libraryDoorCenter = 734;
 
 function createPlanner() {
   return {
-    mat: { width: 50, depth: 50, door: 105, buffer: 5, mode: 'cut', price: null, installation: 0,
-      shipping: null, purchase: null, active: false, visible: true, vendor: '' },
+    mat: { width: 50, depth: 50, door: 105, buffer: 5, mode: 'cut', price: null,
+      extraCosts: null, purchase: null, active: false, visible: true, vendor: '' },
     rooms: { library: null, study: null }, photos: { library: '', study: '' },
     designs: { library: [], study: [] },
     roomPhotos: { library: [], study: [] },
@@ -128,14 +128,28 @@ function furnitureHex(value) {
   return '#' + (digits.length === 3 ? Array.from(digits, (digit) => digit + digit).join('') : digits);
 }
 
-function normalizeMat(old = {}) {
+function normalizeMatCosts(old, products) {
+  if (Object.hasOwn(old, 'extraCosts')) {
+    return Array.isArray(old.extraCosts) ? normalizeExtraCosts(old.extraCosts) : null;
+  }
+  const shipping = validInt(old.shipping, 0, 1_000_000_000, null);
+  const installation = legacyInstallationFee(old.installation, old.vendor);
+  if (shipping === null && !installation) return null;
+  const inherited = products.find(({ id }) => id === old.vendor)?.extraCosts ?? [];
+  return [
+    ...inherited.filter(({ name }) => !(shipping !== null && name === '배송비') && !(installation && name === '시공비')),
+    ...(shipping ? [{ name: '배송비', amount: shipping }] : []),
+    ...(installation ? [{ name: '시공비', amount: installation }] : []),
+  ];
+}
+
+function normalizeMat(old = {}, products = []) {
   return {
     width: validInt(old.width, 10, 3000, 50), depth: validInt(old.depth, 10, 3000, 50),
     door: validInt(old.door, 40, 150, 105), buffer: validInt(old.buffer, 0, 30, 5),
     mode: old.mode === 'whole' ? 'whole' : 'cut',
     price: validInt(old.price, 0, 1_000_000_000, null), purchase: validInt(old.purchase, 0, 9999, null),
-    installation: validInt(old.installation, 0, 1_000_000_000, 0),
-    shipping: validInt(old.shipping, 0, 1_000_000_000, null),
+    extraCosts: normalizeMatCosts(old, products),
     vendor: old.vendor === 'soriana-20t' ? old.vendor : '',
     active: old.active === true, visible: old.visible !== false,
   };
@@ -181,9 +195,9 @@ function normalizeFurniture(room, items) {
   return furniture;
 }
 
-function normalizePlanner(saved) {
+function normalizePlanner(saved, products) {
   const plan = createPlanner();
-  plan.mat = normalizeMat(saved?.mat ?? {});
+  plan.mat = normalizeMat(saved?.mat ?? {}, products);
   for (const room of Object.keys(floorPlans)) {
     const oldItems = saved?.rooms?.[room];
     if (Array.isArray(oldItems)) plan.rooms[room] = normalizeFurniture(room, oldItems);
@@ -209,7 +223,7 @@ function normalizePlanner(saved) {
         id: design.id, name, items: normalizeFurniture(room, design.items),
         savedAt: typeof design.savedAt === 'string' && Number.isFinite(Date.parse(design.savedAt)) ? design.savedAt : '',
         author: typeof design.author === 'string' ? design.author.trim().slice(0, 40) : '',
-        ...(room === 'library' ? { mat: designMatSettings(normalizeMat(design.mat ?? {})) } : {}),
+        ...(room === 'library' ? { mat: designMatSettings(normalizeMat(design.mat ?? {}, quote?.products ?? products)) } : {}),
         ...(quote ? { quote } : {}),
       });
     }

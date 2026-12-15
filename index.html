@@ -6,19 +6,19 @@
   <meta name="theme-color" content="#eff1eb">
   <meta name="description" content="롯데캐슬그랑파르크 작은도서관과 스터디룸 가구 구매 견적">
   <title>공간 구성 견적 · 롯데캐슬그랑파르크</title>
-  <link rel="stylesheet" href="/style.css?v=11">
+  <link rel="stylesheet" href="/style.css?v=12">
   <link rel="stylesheet" href="/planner.css?v=11">
   <link rel="stylesheet" href="/room3d.css?v=9">
   <link rel="stylesheet" href="/guide.css?v=9">
-  <script src="/floorplan.js?v=11" defer></script>
+  <script src="/floorplan.js?v=12" defer></script>
   <script src="/catalogue-specs.js?v=1" defer></script>
-  <script src="/planner.js?v=14" defer></script>
+  <script src="/planner.js?v=15" defer></script>
   <script src="/room3d.js?v=11" defer></script>
-  <script src="/guide.js?v=14" defer></script>
+  <script src="/guide.js?v=15" defer></script>
   <script src="/shared.js?v=10" defer></script>
-  <script src="/quote-export.js?v=13" defer></script>
-  <script src="/recommendations.js?v=2" defer></script>
-  <script src="/app.js?v=13" defer></script>
+  <script src="/quote-export.js?v=14" defer></script>
+  <script src="/recommendations.js?v=3" defer></script>
+  <script src="/app.js?v=14" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -104,8 +104,12 @@
         <div><label for="product-name">상품명</label><input id="product-name" placeholder="상품명 입력" maxlength="180"></div>
         <div><label for="product-store">판매처</label><input id="product-store" placeholder="판매처 입력" maxlength="65"></div>
         <div><label for="product-price">단가 (원)</label><input type="number" id="product-price" placeholder="미확인은 비워두세요" min="0" max="1000000000" step="1"></div>
-        <div><label for="product-shipping">배송비 (원, 1회)</label><input type="number" id="product-shipping" placeholder="선택 입력" min="0" max="1000000000" step="1"></div>
       </div>
+      <fieldset class="extra-cost-fieldset" aria-describedby="product-cost-hint">
+        <legend>기타 비용</legend>
+        <p class="subtle" id="product-cost-hint">배송비, 시공비 등은 항목마다 주문당 한 번 합산됩니다.</p>
+        <div id="product-extra-costs"></div>
+      </fieldset>
       <label for="product-image">상품 이미지</label>
       <div class="fetch-row image-fields">
         <input type="url" id="product-image" placeholder="이미지 주소 (선택)" maxlength="2048" aria-describedby="image-paste-help">
@@ -167,7 +171,7 @@
   <dialog id="recommendations-dialog" aria-labelledby="recommendations-title">
     <div class="dialog-head">
       <div><h2 id="recommendations-title">500만원 이내 추천 견적</h2>
-        <p>작은도서관 비품과 스터디룸 8석을 포함합니다. 등록된 단가, 매트 시공비와 배송비를 합산합니다.</p></div>
+        <p>작은도서관 비품과 스터디룸 8석의 상품가와 등록된 기타 비용을 합산합니다.</p></div>
       <button type="button" class="icon-button" data-close="recommendations-dialog" aria-label="닫기"><span data-icon="close"></span></button>
     </div>
     <div id="recommendations-list"></div>

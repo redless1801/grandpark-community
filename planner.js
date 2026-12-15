@@ -24,7 +24,7 @@ const areaText = (value) => `${(value / 10_000).toFixed(2)} m²`;
 function useMatVendor(product) {
   const mat = state.planner.mat;
   Object.assign(mat, {
-    price: product.price, installation: product.installation ?? 0, shipping: null, purchase: null,
+    price: product.price, extraCosts: mat.vendor === product.id ? mat.extraCosts : null, purchase: null,
     vendor: product.id, mode: 'cut',
   });
   if (product.matWidth && product.matDepth) {
@@ -492,16 +492,12 @@ function numberField(id, label, value, min, max, unit, placeholder = '') {
     <small aria-hidden="true">${unit}</small></div></label>`;
 }
 
-function matShippingFee(mat) {
-  return mat.shipping ?? state.products.find(({ id }) => id === mat.vendor)?.shipping ?? 0;
-}
-
 function matSummary(mat) {
   const plan = matPlan(mat);
   const buy = purchaseQuantity(mat);
   const material = mat.price === null ? '단가 입력' : money(mat.price * buy);
-  const shipping = buy > 0 ? matShippingFee(mat) : 0;
-  const fees = mat.installation + shipping;
+  const costs = buy > 0 ? matExtraCosts(mat) : [];
+  const fees = sumExtraCosts(costs);
   const sum = mat.price === null
     ? fees ? `${money(fees)}+ (자재비 미산정)` : '자재비 미산정'
     : money(buy * mat.price + fees);
@@ -513,8 +509,7 @@ function matSummary(mat) {
   </div><p class="plan-note">${coverage} · ${plan.w} × ${plan.h} cm 방향
   ${buy < plan.count ? `<span class="plan-warning"> · ${plan.count - buy}장 부족</span>` : ''}</p>
   <dl class="mat-cost"><div><dt>매트 자재비</dt><dd>${material}</dd></div>
-    <div><dt>시공비</dt><dd>${money(mat.installation)}</dd></div>
-    ${shipping ? `<div><dt>배송비</dt><dd>${money(shipping)}</dd></div>` : ''}
+    ${costs.map(({ name, amount }) => `<div><dt>${esc(name)}</dt><dd>${money(amount)}</dd></div>`).join('')}
     <div><dt>매트 총 견적</dt><dd id="mat-total">${sum}</dd></div></dl>`;
 }
 
@@ -524,7 +519,7 @@ function matControls() {
   return `<section class="plan-card mat-card" aria-labelledby="mat-title">
     <div class="plan-card-title"><div><h3 id="mat-title">매트 수량·비용</h3><p>양개문 앞 사각형과 고정 시설을 빼고 계산합니다.</p></div></div>
     ${vendor ? `<button type="button" class="secondary plan-vendor" data-plan-action="vendor">${icon('tag')}소리안나 견적 조건 불러오기</button>
-      ${mat.vendor === vendor.id ? `<p class="plan-note"><a href="${esc(webUrl(vendor.url))}" target="_blank" rel="noopener noreferrer">소리안나 20T 판매 페이지 ↗</a> · 시공비 300,000원은 제공 견적</p>` : ''}` : ''}
+      ${mat.vendor === vendor.id ? `<p class="plan-note"><a href="${esc(webUrl(vendor.url))}" target="_blank" rel="noopener noreferrer">소리안나 20T 판매 페이지 ↗</a></p>` : ''}` : ''}
     <div class="plan-fields">
       ${numberField('mat-width', '매트 가로', mat.width, 10, 3000, 'cm')}
       ${numberField('mat-depth', '매트 세로', mat.depth, 10, 3000, 'cm')}
@@ -533,12 +528,15 @@ function matControls() {
         <option value="whole" ${mat.mode === 'whole' ? 'selected' : ''}>온장 배치 · 잘라 쓰지 않음</option></select>
       </label>
       ${numberField('mat-price', '장당 가격', mat.price, 0, 1_000_000_000, '원')}
-      ${numberField('mat-installation', '시공비 (1회)', mat.installation, 0, 1_000_000_000, '원')}
-      ${numberField('mat-shipping', '배송비 (1회)', mat.shipping, 0, 1_000_000_000, '원',
-    mat.vendor ? `판매처 배송비 ${money(matShippingFee({ ...mat, shipping: null }))}` : '선택 입력')}
       ${numberField('mat-purchase', '구매 장수', mat.purchase, 0, 9999, '장', '자동 산정')}
       <button type="button" class="secondary plan-reset" data-plan-action="auto-quantity">자동 장수 적용</button>
     </div>
+    <details class="door-settings"><summary>기타 비용 수정</summary>
+      <form id="mat-extra-cost-form" class="mat-extra-cost-form">
+        ${extraCostControls(matExtraCosts(mat))}
+        <button type="submit" class="primary">기타 비용 저장</button>
+      </form>
+    </details>
     <details class="door-settings"><summary>문 폭·여유 폭 수정</summary><div class="plan-fields">
       ${numberField('mat-door', '문 한 짝 폭', mat.door, 40, 150, 'cm')}
       ${numberField('mat-buffer', '문 여유', mat.buffer, 0, 30, 'cm')}
@@ -778,15 +776,34 @@ function saveMatField(input) {
   if (!Object.hasOwn(mat, key)) return;
   if (input.type === 'checkbox') mat[key] = input.checked;
   else if (input.tagName === 'SELECT') mat[key] = input.value;
-  else if (input.value === '' && ['price', 'purchase', 'shipping'].includes(key)) mat[key] = null;
+  else if (input.value === '' && ['price', 'purchase'].includes(key)) mat[key] = null;
   else {
     if (input.value === '' || !input.validity.valid) return;
     mat[key] = Number(input.value);
   }
   byId('mat-summary').innerHTML = matSummary(mat);
-  if (!['price', 'installation', 'shipping'].includes(key)) redrawFloor();
+  if (key !== 'price') redrawFloor();
   metrics();
   save();
+}
+
+function saveMatExtraCosts(event) {
+  event.preventDefault();
+  const costs = readExtraCosts(event.target);
+  if (!costs) return;
+  const mat = state.planner.mat;
+  const before = { costs: mat.extraCosts, products: state.products };
+  const vendor = state.products.find(({ id }) => id === mat.vendor);
+  if (vendor) state.products = state.products.map((product) => product === vendor ? { ...product, extraCosts: costs } : product);
+  mat.extraCosts = vendor ? null : costs;
+  if (!save()) {
+    state.products = before.products;
+    mat.extraCosts = before.costs;
+    return;
+  }
+  byId('mat-summary').innerHTML = matSummary(mat);
+  metrics();
+  notify('매트 기타 비용을 저장했습니다.');
 }
 
 function selectedItem() {
@@ -1226,7 +1243,7 @@ function runPlanAction(action) {
       useMatVendor(product);
       save();
       render();
-      notify('소리안나 판매가와 시공비를 입력했습니다.');
+      notify('소리안나 판매가와 규격을 불러왔습니다.');
       break;
     }
     case 'auto-quantity':
@@ -1411,7 +1428,8 @@ function renameDesign(event) {
 function sameDesign(a, b) {
   return a.items.length === b.items.length &&
     a.items.every((item, i) => [...Object.keys(item), ...Object.keys(b.items[i])].every((key) => item[key] === b.items[i][key])) &&
-    Object.keys(a.mat ?? {}).every((key) => a.mat[key] === b.mat?.[key]);
+    Object.keys(a.mat ?? {}).every((key) => key === 'extraCosts'
+      ? JSON.stringify(a.mat.extraCosts) === JSON.stringify(b.mat?.extraCosts) : a.mat[key] === b.mat?.[key]);
 }
 
 function restoreDesignQuote(room, quote, items) {
@@ -1585,6 +1603,10 @@ function bindPlanner() {
     if (Object.hasOwn(mat, key)) input.value = mat[key] ?? '';
   });
   workspace.addEventListener('submit', (event) => {
+    if (event.target.id === 'mat-extra-cost-form') {
+      saveMatExtraCosts(event);
+      return;
+    }
     if (event.target.id === 'furniture-color-form') {
       event.preventDefault();
       const item = selectedItem();
