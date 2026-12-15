@@ -18,18 +18,20 @@ function quoteExportReport() {
   const lines = scopes.flatMap((room) => quoteCategories(room).flatMap((category) =>
     quoteGroup(category).filter((line) => line.count > 0 || line.installation > 0).map((line) => ({
       ...line, room: views[room], category: categories[category].label,
-      installation: line.installation ?? 0, subtotal: linePrice(line),
+      installation: line.installation ?? 0, shipping: lineShipping(line), subtotal: linePrice(line),
       missing: quotePriceMissing(line),
     }))));
   const sites = quoteSiteGroups(lines);
   const groups = site === 'all' ? sites : sites.filter((group) => group.key === site);
   return {
     scope: scope === 'both' ? '작은도서관·스터디룸' : views[scope],
+    scopes,
     mode: scopes.includes('study') ? studyModes[state.studyMode].label : '',
     site: site !== 'all' && groups.length ? groups[0].label : '',
     details: byId('quote-export-details').checked,
     date: today(), sites, groups,
     total: groups.reduce((value, group) => value + group.subtotal, 0),
+    shipping: groups.reduce((value, group) => value + group.items.reduce((sum, line) => sum + line.shipping, 0), 0),
     missing: groups.reduce((value, group) => value + group.missing, 0),
     count: groups.reduce((value, group) => value + group.items.length, 0),
   };
@@ -43,20 +45,52 @@ function updateQuoteExport(refreshSites = false) {
     select.replaceChildren(new Option('전체 사이트', 'all'), ...sites.map(({ key, label }) => new Option(label, key)));
     if (sites.some(({ key }) => selected === key)) select.value = selected;
   }
-  const { count, total, missing } = quoteExportReport();
+  const { count, total, missing, shipping } = quoteExportReport();
   byId('quote-export-summary').textContent = count
-    ? `${count}개 품목 · 합계 ${money(total)}${missing ? ` · 단가 미확인 ${missing}건 제외` : ''}`
+    ? `${count}개 품목 · 합계 ${money(total)}${shipping ? ` · 배송비 ${money(shipping)} 포함` : ''}${missing ? ` · 단가 미확인 ${missing}건 제외` : ''}`
     : '내보낼 견적이 없습니다. 구매 견적에서 상품과 수량을 선택하세요.';
   byId('quote-export-download').disabled = !count;
   byId('quote-export-error').hidden = true;
 }
 
 function openQuoteExport() {
+  const dialog = byId('quote-export-dialog');
+  if (byId('quote-export-form').getAttribute('aria-busy') === 'true') {
+    dialog.showModal();
+    return;
+  }
   const scope = scopeForQuote();
   byId('quote-export-scope').value = scope;
   byId('quote-export-site').value = 'all';
   updateQuoteExport(true);
-  byId('quote-export-dialog').showModal();
+  dialog.showModal();
+}
+
+async function captureQuoteLayouts(scopes, includePlan, includeScene, layouts) {
+  if (!includePlan && !includeScene) return;
+  const { products, quoteLines, studyMode, planner: { mat, rooms } } = state;
+  const data = structuredClone({ products, quoteLines, studyMode, planner: { mat, rooms } });
+  for (const room of scopes) {
+    const items = roomLayoutItems(room, data);
+    if (includePlan) {
+      const template = document.createElement('template');
+      template.innerHTML = floorSvg(room, { data, items, includeEditor: false });
+      const canvas = await floorCaptureCanvas(template.content.firstElementChild);
+      layouts.push({ title: `${views[room]} 평면도`, canvas, extension: 'png' });
+    }
+    if (includeScene) {
+      try {
+        const canvas = await roomSceneCapture(room, data, items);
+        layouts.push({ title: `${views[room]} 3D 배치`, canvas, extension: 'jpeg' });
+      } catch {
+        throw new Error('3D 배치 이미지를 만들지 못했습니다. WebGL을 지원하는 브라우저에서 다시 시도하거나 3D 배치 포함을 해제해 주세요.');
+      }
+    }
+  }
+}
+
+function quoteLayoutImage({ canvas, extension }) {
+  return canvas.toDataURL(`image/${extension}`, .92);
 }
 
 function loadQuoteLibrary(path) {
@@ -119,21 +153,29 @@ function quoteHtml(report) {
       <div class="table-scroll" role="region" aria-labelledby="site-${index}" tabindex="0">
         <table aria-labelledby="site-${index}">
           <thead><tr><th scope="col">품목 및 상품명</th><th scope="col">수량</th>
-            <th scope="col">단가</th><th scope="col">시공비</th><th scope="col">소계</th></tr></thead>
+            <th scope="col">단가</th><th scope="col">시공비</th><th scope="col">배송비</th><th scope="col">소계</th></tr></thead>
           ${group.items.map((line) => {
-            const { product, room, category, count, installation } = line;
+            const { product, room, category, count, installation, shipping } = line;
             const details = report.details ? quoteHtmlDetails(product) : '';
             return `<tbody><tr class="item">
               <th scope="row"><small>${esc(room)} · ${esc(category)}</small>${esc(product.name)}</th>
               <td><span class="mobile-label" aria-hidden="true">수량</span>${koreanNumber.format(count)}</td>
               <td><span class="mobile-label" aria-hidden="true">단가</span>${product.price == null ? '미확인' : money(product.price)}</td>
               <td><span class="mobile-label" aria-hidden="true">시공비</span>${installation ? money(installation) : '—'}</td>
+              <td><span class="mobile-label" aria-hidden="true">배송비</span>${shipping ? money(shipping) : '—'}</td>
               <td><span class="mobile-label" aria-hidden="true">소계</span>${quoteLinePrice(line)}</td>
-            </tr>${details ? `<tr><td colspan="5">${details}</td></tr>` : ''}</tbody>`;
+            </tr>${details ? `<tr><td colspan="6">${details}</td></tr>` : ''}</tbody>`;
           }).join('')}
         </table>
       </div>
     </section>`).join('');
+  const layouts = report.layouts?.length ? `<section aria-labelledby="layouts-title" class="quote-layouts">
+    <h2 id="layouts-title">공간 배치</h2>
+    ${report.layouts.map((layout) => `<figure>
+      <figcaption>${esc(layout.title)}</figcaption>
+      <img src="${quoteLayoutImage(layout)}" alt="${esc(layout.title)} 이미지" width="${layout.canvas.width}" height="${layout.canvas.height}">
+    </figure>`).join('')}
+  </section>` : '';
   const documentText = `<!doctype html>
 <html lang="ko">
 <head>
@@ -167,6 +209,9 @@ function quoteHtml(report) {
     dt { color: #536559; }
     dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
     a { color: #245c83; }
+    .quote-layouts figure { margin: 0 14px 16px; break-inside: avoid; }
+    .quote-layouts figcaption { margin: 0 0 6px; font-weight: 650; }
+    .quote-layouts img { display: block; width: 100%; height: auto; border: 1px solid #d8e5d9; border-radius: 8px; }
     footer { margin-top: 24px; color: #536559; font-size: 13px; }
     .mobile-label { display: none; }
     @media screen and (max-width: 520px) {
@@ -198,10 +243,12 @@ function quoteHtml(report) {
     </header>
     <div class="total">
       <span>예상 합계</span><strong>${money(report.total)}</strong><small>${report.count}개 품목</small>
+      ${report.shipping ? `<p>배송비 ${money(report.shipping)} 포함</p>` : ''}
       ${report.missing ? `<p>단가 미확인 ${report.missing}건의 자재비는 합계에서 제외됩니다.</p>` : ''}
     </div>
     ${groups}
-    <footer>배송비와 별도 옵션은 판매처 조건을 확인하세요.</footer>
+    ${layouts}
+    <footer>입력한 배송비를 포함했습니다. 별도 옵션은 판매처 조건을 확인하세요.</footer>
   </main>
 </body>
 </html>`;
@@ -215,8 +262,8 @@ const reportInk = '#26352c';
 const reportGreen = '#315643';
 const reportMuted = '#536559';
 const reportRule = '#e1e8e1';
-const reportColumnEnds = [444, 548, 647, 747];
-const reportColumnTitles = ['수량', '단가 (원)', '시공비 (원)', '소계 (원)'];
+const reportColumnEnds = [407, 488, 570, 652, 747];
+const reportColumnTitles = ['수량', '단가 (원)', '시공비 (원)', '배송비 (원)', '소계 (원)'];
 
 function wrapReportText(context, value, width) {
   return String(value).split('\n').flatMap((paragraph) => {
@@ -263,8 +310,8 @@ function quoteReportPages(report) {
       align: options.align || 'left', link: options.link, width: measured * fitted / size });
   };
   const columns = (values, baseline, size, color) => values.forEach((value, index) =>
-    text(value, reportColumnEnds[index], baseline, size, color, { align: 'right', width: 93 }));
-  const newPage = () => {
+    text(value, reportColumnEnds[index], baseline, size, color, { align: 'right', width: 75 }));
+  const newPage = (layout) => {
     page = [];
     pages.push(page);
     rectangle(0, 0, reportWidth, reportHeight, '#ffffff');
@@ -273,10 +320,21 @@ function quoteReportPages(report) {
     text('공간 구성 견적', reportMargin, 96, 35);
     text(report.date, reportWidth - reportMargin, 57, 15, reportMuted, { align: 'right' });
     text([report.scope, report.mode, report.site].filter(Boolean).join(' · '), reportMargin, 126, 15, reportMuted);
+    if (layout) {
+      text(layout.title, reportMargin, 168, 23, reportGreen);
+      const { canvas } = layout;
+      const scale = Math.min((reportWidth - reportMargin * 2) / canvas.width, 846 / canvas.height);
+      const width = canvas.width * scale;
+      const height = canvas.height * scale;
+      page.push({ shape: 'image', layout, x: (reportWidth - width) / 2, y: 193, width, height });
+      return;
+    }
     rectangle(reportMargin, 146, reportWidth - reportMargin * 2, 64, '#ebf2ec');
     text(`예상 합계  ·  ${report.count}개 품목`, reportMargin + 15, 176, 15, reportGreen);
     text(money(report.total), reportWidth - reportMargin - 15, 183, 27, reportGreen, { align: 'right' });
-    if (report.missing) text(`단가 미확인 ${report.missing}건은 자재비 합계에서 제외`, reportMargin + 15, 196, 12, reportMuted);
+    const notes = [report.shipping ? `배송비 ${money(report.shipping)} 포함` : '',
+      report.missing ? `단가 미확인 ${report.missing}건의 자재비 제외` : ''].filter(Boolean).join(' · ');
+    if (notes) text(notes, reportMargin + 15, 196, 12, reportMuted);
     rectangle(reportMargin, 223, reportWidth - reportMargin * 2, 33, '#f3f6f3');
     text('공간 · 품목 및 상품명', reportMargin + 10, 245, 14, reportGreen);
     columns(reportColumnTitles, 245, 13, reportGreen);
@@ -285,7 +343,7 @@ function quoteReportPages(report) {
   const siteHeading = (group, continued) => {
     rectangle(reportMargin, y, reportWidth - reportMargin * 2, 28, '#e7efe8');
     text(group.label + (continued ? ' · 계속' : ''), reportMargin + 10, y + 19, 15, reportGreen, { width: 444 });
-    text(`사이트 소계 ${money(group.subtotal)}`, reportColumnEnds[3], y + 19, 14, reportGreen, { align: 'right', width: 250 });
+    text(`사이트 소계 ${money(group.subtotal)}`, reportColumnEnds.at(-1), y + 19, 14, reportGreen, { align: 'right', width: 250 });
     y += 35;
   };
 
@@ -294,7 +352,7 @@ function quoteReportPages(report) {
     let continued = false;
     for (const line of group.items) {
       const { product } = line;
-      const title = wrapped(product.name, 335, 16);
+      const title = wrapped(product.name, 300, 16);
       const descriptions = report.details ? [
         [product.store && product.store !== group.label ? `판매처  ${product.store}` : '', ''],
         [quoteSpecifications(product), ''],
@@ -315,7 +373,8 @@ function quoteReportPages(report) {
       const number = (value) => koreanNumber.format(value);
       columns([number(line.count), product.price == null ? '미확인' : number(product.price),
         line.installation ? number(line.installation) : '–',
-        line.missing ? line.installation ? `${number(line.subtotal)}+` : '미산정' : number(line.subtotal)], y + 36, 15, reportInk);
+        line.shipping ? number(line.shipping) : '–',
+        line.missing ? line.subtotal ? `${number(line.subtotal)}+` : '미산정' : number(line.subtotal)], y + 36, 15, reportInk);
       const detailStart = y + Math.max(55, 35 + title.length * 19);
       descriptions.forEach(({ part, link }, index) => text(part, reportMargin + 10, detailStart + index * 18, 13,
         link ? '#245c83' : reportMuted, { link }));
@@ -326,10 +385,12 @@ function quoteReportPages(report) {
     y += 8;
   }
 
+  report.layouts?.forEach(newPage);
+
   pages.forEach((commands, index) => {
     page = commands;
     rectangle(reportMargin, 1071, reportWidth - reportMargin * 2, 1, reportRule);
-    text('견적 금액은 원화 기준이며 배송비와 별도 옵션은 판매처 조건을 확인하세요.', reportMargin, 1094, 12, reportMuted);
+    text('금액은 원화 기준이며 입력한 배송비를 포함합니다. 별도 옵션은 판매처에 확인하세요.', reportMargin, 1094, 12, reportMuted);
     text(`${index + 1} / ${pages.length}`, reportWidth - reportMargin, 1094, 12, reportMuted, { align: 'right' });
   });
   return pages;
@@ -353,6 +414,9 @@ function quotePdf(pages, fontBytes) {
       if (command.shape === 'rectangle') {
         document.setFillColor(color);
         document.rect(x * scale, y * scale, width * scale, height * scale, 'F');
+      } else if (command.shape === 'image') {
+        document.addImage(quoteLayoutImage(command.layout), command.layout.extension.toUpperCase(),
+          x * scale, y * scale, width * scale, height * scale, undefined, 'FAST');
       } else {
         document.setFontSize(size * scale);
         document.setTextColor(color);
@@ -375,6 +439,8 @@ function quotePng(page) {
     context.fillStyle = color;
     if (command.shape === 'rectangle') {
       context.fillRect(x, y, width, height);
+    } else if (command.shape === 'image') {
+      context.drawImage(command.layout.canvas, x, y, width, height);
     } else {
       context.font = `${size}px "${quoteFontName}"`;
       context.textAlign = align;
@@ -393,13 +459,13 @@ async function quoteWorkbook(report) {
   const sheet = workbook.addWorksheet('품목별 견적', { views: [{ state: 'frozen', ySplit: 1 }] });
   const columns = [
     ['구매 사이트', 18], ['공간', 16], ['품목', 19], ['상품명', 48], ['수량', 9],
-    ['단가 (원)', 15], ['시공비 (원)', 15], ['소계 (원)', 16], ['가격 상태', 18],
+    ['단가 (원)', 15], ['시공비 (원)', 15], ['배송비 (원)', 15], ['소계 (원)', 16], ['가격 상태', 18],
   ];
   if (report.details) columns.push(['판매처', 20], ['사양', 32], ['옵션·배송 메모', 53], ['가격 확인일', 15], ['구매 링크', 51]);
   sheet.columns = columns.map(([header, width]) => ({ header, width }));
   sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: report.count + 1, column: columns.length } };
-  for (const group of report.groups) for (const { product, room, category, count, installation, subtotal, missing } of group.items) {
-    const data = [group.label, room, category, product.name, count, product.price ?? null, installation, subtotal,
+  for (const group of report.groups) for (const { product, room, category, count, installation, shipping, subtotal, missing } of group.items) {
+    const data = [group.label, room, category, product.name, count, product.price ?? null, installation, shipping, subtotal,
       missing ? '단가 미확인' : '확인'];
     if (report.details) {
       const url = webUrl(product.url);
@@ -407,11 +473,11 @@ async function quoteWorkbook(report) {
         url ? { text: url, hyperlink: url } : '');
     }
     const row = sheet.addRow(data);
-    if (report.details && webUrl(product.url)) row.getCell(14).font = { color: { argb: 'FF245C83' }, underline: true };
+    if (report.details && webUrl(product.url)) row.getCell(columns.length).font = { color: { argb: 'FF245C83' }, underline: true };
     const estimatedLines = Math.max(product.name.length / 25, report.details ? (product.note || '').length / 26 : 0);
     row.height = Math.max(27, Math.min(180, Math.ceil(estimatedLines) * 15 + 8));
   }
-  [6, 7, 8].forEach((index) => { sheet.getColumn(index).numFmt = '#,##0"원"'; });
+  [6, 7, 8, 9].forEach((index) => { sheet.getColumn(index).numFmt = '#,##0"원"'; });
 
   const summary = workbook.addWorksheet('사이트별 합계');
   summary.columns = [{ width: 26 }, { width: 16 }, { width: 24 }, { width: 22 }];
@@ -422,6 +488,7 @@ async function quoteWorkbook(report) {
   summary.addRow(['구매 사이트', '품목 수', '단가 미확인', '소계 (원)']);
   report.groups.forEach(({ label, items, missing, subtotal }) => summary.addRow([label, items.length, missing, subtotal]));
   const total = summary.addRow(['예상 합계', report.count, report.missing, report.total]);
+  if (report.shipping) summary.addRow(['합계에 포함된 배송비', '', '', report.shipping]);
   summary.getColumn(4).numFmt = '#,##0"원"';
   summary.addRow(['단가 미확인 품목의 자재비는 합계에서 제외됩니다.']);
   summary.mergeCells(`A${summary.rowCount}:D${summary.rowCount}`);
@@ -434,16 +501,38 @@ async function quoteWorkbook(report) {
     row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     row.height = 26;
   }
+  for (const layout of report.layouts ?? []) {
+    const { title, canvas, extension } = layout;
+    const layoutSheet = workbook.addWorksheet(title, {
+      properties: { defaultColWidth: 8.43, defaultRowHeight: 15 },
+      views: [{ showGridLines: false }],
+    });
+    layoutSheet.mergeCells('A1:O1');
+    layoutSheet.getCell('A1').value = title;
+    layoutSheet.getCell('A1').font = { bold: true, size: 15, color: { argb: 'FF315643' } };
+    layoutSheet.getRow(1).height = 26;
+    const image = workbook.addImage({ base64: quoteLayoutImage(layout), extension });
+    const height = Math.round(960 * canvas.height / canvas.width);
+    layoutSheet.addImage(image, {
+      tl: { col: 0, row: 2 },
+      br: { nativeCol: 15, nativeColOff: 0, nativeRow: 2 + Math.floor(height / 20), nativeRowOff: (height % 20) * 9525 },
+      editAs: 'oneCell',
+    });
+  }
   return new Blob([await workbook.xlsx.writeBuffer()],
     { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 
 async function saveQuoteExport(event) {
   event.preventDefault();
+  const form = event.currentTarget;
+  if (form.getAttribute('aria-busy') === 'true') return;
   const report = quoteExportReport();
   if (!report.count) return;
-  const form = event.currentTarget;
   const format = new FormData(form).get('quote-format');
+  const includePlan = byId('quote-export-plan').checked;
+  const includeScene = byId('quote-export-scene').checked;
+  report.layouts = [];
   const button = byId('quote-export-download');
   const summary = byId('quote-export-summary');
   const error = byId('quote-export-error');
@@ -455,6 +544,7 @@ async function saveQuoteExport(event) {
   form.setAttribute('aria-busy', 'true');
   summary.textContent = `${quoteFormats[format].label} 파일을 만드는 중입니다…`;
   try {
+    await captureQuoteLayouts(report.scopes, includePlan, includeScene, report.layouts);
     const library = quoteFormats[format].library;
     if (format === 'html') {
       downloadFile(quoteHtml(report), basename + '.html');
@@ -480,9 +570,11 @@ async function saveQuoteExport(event) {
     }
     summary.textContent = `${quoteFormats[format].label} 내려받기를 시작했습니다.`;
   } catch (failure) {
+    updateQuoteExport();
     error.textContent = failure.message || '견적 파일을 만들지 못했습니다. 다시 시도해 주세요.';
     error.hidden = false;
   } finally {
+    report.layouts.forEach(({ canvas }) => { canvas.width = canvas.height = 1; });
     controls.forEach((control) => { control.disabled = false; });
     form.removeAttribute('aria-busy');
     button.disabled = !quoteExportReport().count;

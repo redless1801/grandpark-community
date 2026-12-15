@@ -62,24 +62,59 @@ function releaseRoomScene() {
   currentRoomScene = null;
 }
 
+function loadRoomEngine() {
+  return engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=9')]).catch((error) => {
+    engine = undefined;
+    throw error;
+  });
+}
+
 async function beginRoomScene(room) {
   const holder = byId('scene-surface');
   if (!holder) return;
   const visit = sceneVisit;
-  const loaded = engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=9')]);
   try {
-    const [three, models] = await loaded;
+    const [three, models] = await loadRoomEngine();
     if (visit !== sceneVisit || !holder.isConnected) return;
     currentRoomScene = new RoomScene(three, models, room, holder);
     byId('scene-loading').hidden = true;
     currentRoomScene.refresh();
   } catch {
     if (visit !== sceneVisit || !holder.isConnected) return;
-    if (engine === loaded && !currentRoomScene) engine = undefined;
     currentRoomScene?.dispose();
     currentRoomScene = null;
     byId('scene-loading').textContent = '이 브라우저에서 3D를 열 수 없습니다. 평면도·배치에서 가구를 편집할 수 있습니다.';
     byId('scene-loading').hidden = false;
+  }
+}
+
+function sceneCaptureCanvas(scene) {
+  const { canvas } = scene;
+  const capture = document.createElement('canvas');
+  capture.width = canvas.width;
+  capture.height = canvas.height;
+  const context = capture.getContext('2d');
+  const background = context.createRadialGradient(capture.width * .43, capture.height * .28, 0,
+    capture.width * .43, capture.height * .28, Math.max(capture.width, capture.height) * .7);
+  background.addColorStop(0, '#f8faf4');
+  background.addColorStop(.6, '#e7ede5');
+  background.addColorStop(1, '#dce6df');
+  context.fillStyle = background;
+  context.fillRect(0, 0, capture.width, capture.height);
+  scene.draw();
+  context.drawImage(canvas, 0, 0);
+  if (scene.measurementLayer && !scene.measurementLayer.hidden) context.drawImage(scene.measurementLayer, 0, 0);
+  return capture;
+}
+
+async function roomSceneCapture(room, data, items) {
+  const [three, models] = await loadRoomEngine();
+  const scene = new RoomScene(three, models, room);
+  try {
+    scene.refresh(data, items);
+    return sceneCaptureCanvas(scene);
+  } finally {
+    scene.dispose();
   }
 }
 
@@ -150,14 +185,14 @@ class RoomScene {
     this.floor = floorPlans[room];
     this.abort = new AbortController();
     this.renderer = new three.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.8));
+    this.renderer.setPixelRatio(holder ? Math.min(window.devicePixelRatio, 1.8) : 1);
     this.renderer.outputColorSpace = three.SRGBColorSpace;
     this.renderer.toneMapping = three.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.23;
     this.canvas = this.renderer.domElement;
     this.canvas.setAttribute('aria-hidden', 'true');
     this.canvas.dataset.room = room;
-    holder.prepend(this.canvas);
+    holder?.prepend(this.canvas);
 
     this.scene = new three.Scene();
     this.camera = new three.PerspectiveCamera(43, 1, .035, 120);
@@ -175,6 +210,11 @@ class RoomScene {
     this.scene.add(this.itemsGroup);
     this.meshes = new Map();
 
+    if (!holder) {
+      this.resize(1440, 900);
+      this.setViewpoint('overview');
+      return;
+    }
     const { signal } = this.abort;
     this.canvas.addEventListener('pointerdown', (event) => this.pointerDown(event), { signal });
     this.canvas.addEventListener('pointermove', (event) => this.pointerMove(event), { signal });
@@ -200,9 +240,7 @@ class RoomScene {
     }
   }
 
-  resize() {
-    const width = this.holder.clientWidth;
-    const height = this.holder.clientHeight;
+  resize(width = this.holder.clientWidth, height = this.holder.clientHeight) {
     if (!width || !height) return;
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
@@ -227,7 +265,7 @@ class RoomScene {
     } else {
       this.cameraSettings = { preset: preset.id, target, theta: preset.theta, elevation: preset.elevation, radius: null, zoom: 1 };
     }
-    byId('scene-viewpoint').value = preset.id;
+    if (this.holder) byId('scene-viewpoint').value = preset.id;
     this.updateCamera();
   }
 
@@ -239,7 +277,7 @@ class RoomScene {
     this.camera.position.setFromSphericalCoords(distance, Math.PI / 2 - elevation, theta).add(target);
     this.camera.lookAt(target);
     this.camera.updateMatrixWorld();
-    sceneCameras[this.room] = { ...this.cameraSettings };
+    if (this.holder) sceneCameras[this.room] = { ...this.cameraSettings };
     this.draw();
   }
 
@@ -252,7 +290,7 @@ class RoomScene {
       }
     }
     this.renderer.render(this.scene, this.camera);
-    this.drawMeasurement();
+    if (this.holder) this.drawMeasurement();
   }
 
   drawMeasurement() {
@@ -350,6 +388,7 @@ class RoomScene {
     const seedImage = initial.products.find((entry) => entry.id === product?.id)?.image;
     if (model.finish || model.customColor || !image || product?.model?.color || model.optionColor || (model.color && image === seedImage)) return model;
     let cached = photoColors.get(image);
+    if (!this.holder) return cached?.color ? { ...model, color: cached.color } : model;
     if (!cached) {
       cached = { promise: readPhotoColor(image).then((color) => { cached.color = color; }) };
       if (photoColors.size >= 120) photoColors.delete(photoColors.keys().next().value);
@@ -365,8 +404,8 @@ class RoomScene {
     return cached.color ? { ...model, color: cached.color } : model;
   }
 
-  refresh() {
-    const mat = state.planner.mat;
+  refresh(data = state, items = plannerItems()) {
+    const mat = data.planner.mat;
     const doors = roomDoors(this.room, mat);
     this.matCutout = doorMatCutout(this.room, doors);
     const key = JSON.stringify(doors);
@@ -385,7 +424,6 @@ class RoomScene {
       this.overlayPlan = plan;
       this.overlayCount = count;
     }
-    const items = plannerItems();
     const ids = new Set(items.map(({ id }) => id));
     for (const [id, { node }] of this.meshes) {
       if (ids.has(id)) continue;
@@ -393,7 +431,7 @@ class RoomScene {
       this.meshes.delete(id);
     }
     for (const item of items) {
-      const product = furnitureProduct(item);
+      const product = furnitureProduct(item, data);
       const model = this.furnitureAppearance(item, product);
       const shape = JSON.stringify([item.kind, item.productId, item.w, item.h, item.rotation, model]);
       let entry = this.meshes.get(item.id);
@@ -406,9 +444,11 @@ class RoomScene {
       }
       this.positionItem(entry.node, item);
     }
-    const selected = items.find((item) => item.id === selectedFurniture[this.room]);
-    this.highlight(selected, selected && !furnitureFits(this.room, selected, items, mat));
-    byId('scene-furniture').innerHTML = placedFurnitureOptions(this.room);
+    if (this.holder) {
+      const selected = items.find((item) => item.id === selectedFurniture[this.room]);
+      this.highlight(selected, selected && !furnitureFits(this.room, selected, items, mat));
+      byId('scene-furniture').innerHTML = placedFurnitureOptions(this.room);
+    }
     this.draw();
   }
 
@@ -549,7 +589,7 @@ class RoomScene {
 
   dispose() {
     this.abort.abort();
-    this.observer.disconnect();
+    this.observer?.disconnect();
     this.models.disposeSceneObject(this.scene);
     this.renderer.dispose();
     this.renderer.forceContextLoss();

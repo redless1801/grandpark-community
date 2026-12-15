@@ -24,7 +24,7 @@ const areaText = (value) => `${(value / 10_000).toFixed(2)} m²`;
 function useMatVendor(product) {
   const mat = state.planner.mat;
   Object.assign(mat, {
-    price: product.price, installation: product.installation ?? 0, purchase: null,
+    price: product.price, installation: product.installation ?? 0, shipping: null, purchase: null,
     vendor: product.id, mode: 'cut',
   });
   if (product.matWidth && product.matDepth) {
@@ -152,8 +152,8 @@ function productKind(product) {
   return Object.hasOwn(studyItems, product.category) ? 'studytable' : product.category;
 }
 
-function furnitureProduct(item) {
-  return state.products.find((product) => product.id === item.productId && productKind(product) === item.kind);
+function furnitureProduct(item, data = state) {
+  return data.products.find((product) => product.id === item.productId && productKind(product) === item.kind);
 }
 
 function furnitureLabel(item, product = furnitureProduct(item)) {
@@ -307,10 +307,11 @@ function furnitureOptions(room) {
 
 function plannerItems() {
   const room = state.view;
-  if (!state.planner.rooms[room]) {
-    state.planner.rooms[room] = generateFurniture(room, matchFurniture(room), state.planner.mat).items;
-  }
-  return state.planner.rooms[room];
+  return state.planner.rooms[room] ??= roomLayoutItems(room, state);
+}
+
+function roomLayoutItems(room, data) {
+  return data.planner.rooms[room] ?? generateFurniture(room, matchFurniture(room, data), data.planner.mat).items;
 }
 
 function svgLabel(text, x, y, size, css = '') {
@@ -406,10 +407,11 @@ function dimensionsSvg(room) {
     <g transform="rotate(-90 ${-gap * 2} ${usable / 2})">${svgLabel(`${usable / 100} m`, -gap * 2, usable / 2, 22 * factor, 'measure-label')}</g>`;
 }
 
-function furnitureSvg(item, room, allItems, mat) {
+function furnitureSvg(item, room, allItems, mat, data, selection) {
   const type = furnitureTypes[item.kind];
-  const model = placedModel(item, productModel(furnitureProduct(item), item.kind));
-  const selected = selectedFurniture[room] === item.id;
+  const product = furnitureProduct(item, data);
+  const model = placedModel(item, productModel(product, item.kind));
+  const selected = selection === item.id;
   const invalid = !furnitureFits(room, item, allItems, mat);
   const font = room === 'library' ? 15 : 11;
   const width = Math.min(item.w, item.h);
@@ -420,7 +422,7 @@ function furnitureSvg(item, room, allItems, mat) {
   const shape = ellipse ? `<ellipse cx="${item.w / 2}" cy="${item.h / 2}" rx="${item.w / 2}" ry="${item.h / 2}"`
     : `<rect width="${item.w}" height="${item.h}" rx="${type.round ? width * .35 : isTable(item.kind) && model.tableShape === 'rectangle' ? 0 : 5}"`;
   const surface = furnitureSurfaceName(room, item);
-  const accessible = esc([`${furnitureLabel(item)}, ${centimetres(item.w)} × ${centimetres(item.h)}, 왼쪽 ${item.x} cm, 위쪽 ${item.y} cm`, surface].filter(Boolean).join(', '));
+  const accessible = esc([`${furnitureLabel(item, product ?? null)}, ${centimetres(item.w)} × ${centimetres(item.h)}, 왼쪽 ${item.x} cm, 위쪽 ${item.y} cm`, surface].filter(Boolean).join(', '));
   const short = model.shape === 'coat-stand' ? '옷걸이' : model.shape === 'doll' ? '인형' : standaloneFurniture[item.variant]?.label || type.short;
   return `<g class="placed-item ${selected ? 'is-current' : ''} ${invalid ? 'collision' : ''}"
     data-furniture="${esc(item.id)}" ${surface ? `data-elevated="${esc(item.surface)}"` : ''} transform="translate(${item.x} ${item.y})"
@@ -431,11 +433,10 @@ function furnitureSvg(item, room, allItems, mat) {
     </g>`;
 }
 
-function floorSvg(room) {
+function floorSvg(room, { data = state, items = plannerItems(), includeEditor = true } = {}) {
   const floor = floorPlans[room];
-  const mat = state.planner.mat;
-  const items = plannerItems();
-  const selected = selectedFurniture[room];
+  const mat = data.planner.mat;
+  const selected = includeEditor ? selectedFurniture[room] : '';
   const elevation = (item) => item.id === selected && item.surface ? 300 : roomSurfaces[room][item.surface]?.lift || 0;
   const ordered = [...items].sort((a, b) => elevation(a) - elevation(b));
   const factor = room === 'library' ? 1 : .62;
@@ -480,8 +481,8 @@ function floorSvg(room) {
       ${floor.board ? fixtureSvg({ ...floor.board, type: 'board' }, factor).replace('fixture-label', 'board-label') : ''}
       ${svgLabel(isLibrary ? '양개문' : '출입문', isLibrary ? libraryDoorCenter : hinge.x + hinge.leaf / 2, isLibrary ? -15 : floor.depth - 12, 21 * factor, 'door-label')}
       ${dimensionsSvg(room)}
-      <g id="furniture-layer">${ordered.map((item) => furnitureSvg(item, room, items, mat)).join('')}</g>
-      <g id="floor-measurement" class="floor-measurement" aria-hidden="true">${measurementSvg(room)}</g>
+      <g id="furniture-layer">${ordered.map((item) => furnitureSvg(item, room, items, mat, data, selected)).join('')}</g>
+      <g id="floor-measurement" class="floor-measurement" aria-hidden="true">${includeEditor ? measurementSvg(room) : ''}</g>
     </svg>`;
 }
 
@@ -491,11 +492,19 @@ function numberField(id, label, value, min, max, unit, placeholder = '') {
     <small aria-hidden="true">${unit}</small></div></label>`;
 }
 
+function matShippingFee(mat) {
+  return mat.shipping ?? state.products.find(({ id }) => id === mat.vendor)?.shipping ?? 0;
+}
+
 function matSummary(mat) {
   const plan = matPlan(mat);
   const buy = purchaseQuantity(mat);
   const material = mat.price === null ? '단가 입력' : money(mat.price * buy);
-  const sum = mat.price === null ? '자재비 미산정' : money(buy * mat.price + mat.installation);
+  const shipping = buy > 0 ? matShippingFee(mat) : 0;
+  const fees = mat.installation + shipping;
+  const sum = mat.price === null
+    ? fees ? `${money(fees)}+ (자재비 미산정)` : '자재비 미산정'
+    : money(buy * mat.price + fees);
   let coverage = `${plan.full}장 온장 · ${plan.count - plan.full}장 재단`;
   if (mat.mode === 'whole') coverage = `온장 면적 ${areaText(plan.covered)} · 남는 바닥 ${areaText(plan.area - plan.covered)}`;
   return `<div class="mat-stats">
@@ -505,6 +514,7 @@ function matSummary(mat) {
   ${buy < plan.count ? `<span class="plan-warning"> · ${plan.count - buy}장 부족</span>` : ''}</p>
   <dl class="mat-cost"><div><dt>매트 자재비</dt><dd>${material}</dd></div>
     <div><dt>시공비</dt><dd>${money(mat.installation)}</dd></div>
+    ${shipping ? `<div><dt>배송비</dt><dd>${money(shipping)}</dd></div>` : ''}
     <div><dt>매트 총 견적</dt><dd id="mat-total">${sum}</dd></div></dl>`;
 }
 
@@ -524,6 +534,8 @@ function matControls() {
       </label>
       ${numberField('mat-price', '장당 가격', mat.price, 0, 1_000_000_000, '원')}
       ${numberField('mat-installation', '시공비 (1회)', mat.installation, 0, 1_000_000_000, '원')}
+      ${numberField('mat-shipping', '배송비 (1회)', mat.shipping, 0, 1_000_000_000, '원',
+    mat.vendor ? `판매처 배송비 ${money(matShippingFee({ ...mat, shipping: null }))}` : '선택 입력')}
       ${numberField('mat-purchase', '구매 장수', mat.purchase, 0, 9999, '장', '자동 산정')}
       <button type="button" class="secondary plan-reset" data-plan-action="auto-quantity">자동 장수 적용</button>
     </div>
@@ -766,13 +778,13 @@ function saveMatField(input) {
   if (!Object.hasOwn(mat, key)) return;
   if (input.type === 'checkbox') mat[key] = input.checked;
   else if (input.tagName === 'SELECT') mat[key] = input.value;
-  else if (input.value === '' && (key === 'price' || key === 'purchase')) mat[key] = null;
+  else if (input.value === '' && ['price', 'purchase', 'shipping'].includes(key)) mat[key] = null;
   else {
     if (input.value === '' || !input.validity.valid) return;
     mat[key] = Number(input.value);
   }
   byId('mat-summary').innerHTML = matSummary(mat);
-  if (!['price', 'installation'].includes(key)) redrawFloor();
+  if (!['price', 'installation', 'shipping'].includes(key)) redrawFloor();
   metrics();
   save();
 }
@@ -1007,57 +1019,44 @@ async function attachRoomPhotos(files) {
   }
 }
 
+async function floorCaptureCanvas(floor) {
+  const capture = document.createElement('canvas');
+  const svg = floor.cloneNode(true);
+  const { width, height } = floor.viewBox.baseVal;
+  capture.width = 1800;
+  capture.height = Math.round(capture.width * height / width);
+  svg.setAttribute('width', capture.width);
+  svg.setAttribute('height', capture.height);
+  const css = Array.from(document.styleSheets).find((sheet) => sheet.href && new URL(sheet.href).pathname === '/planner.css');
+  const style = document.createElementNS(svg.namespaceURI, 'style');
+  style.textContent = Array.from(css.cssRules).filter((rule) =>
+    rule.selectorText && svg.querySelector(rule.selectorText)).map((rule) => rule.cssText).join('\n');
+  svg.style.fontFamily = getComputedStyle(floor.isConnected ? floor : document.body).fontFamily;
+  svg.prepend(style);
+  const source = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(source);
+  try {
+    const picture = new Image();
+    picture.src = url;
+    await picture.decode();
+    const context = capture.getContext('2d');
+    context.fillStyle = '#f4f6ef';
+    context.fillRect(0, 0, capture.width, capture.height);
+    context.drawImage(picture, 0, 0);
+    return capture;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function capturePlan(room) {
   const scene = state.panel === 'scene';
-  const capture = document.createElement('canvas');
-  const context = capture.getContext('2d');
+  if (scene && !currentRoomScene) {
+    notify('3D 화면이 열린 뒤 캡처할 수 있습니다.');
+    return;
+  }
   try {
-    if (scene) {
-      if (!currentRoomScene) {
-        notify('3D 화면이 열린 뒤 캡처할 수 있습니다.');
-        return;
-      }
-      const { canvas } = currentRoomScene;
-      capture.width = canvas.width;
-      capture.height = canvas.height;
-      const background = context.createRadialGradient(capture.width * .43, capture.height * .28, 0,
-        capture.width * .43, capture.height * .28, Math.max(capture.width, capture.height) * .7);
-      background.addColorStop(0, '#f8faf4');
-      background.addColorStop(.6, '#e7ede5');
-      background.addColorStop(1, '#dce6df');
-      context.fillStyle = background;
-      context.fillRect(0, 0, capture.width, capture.height);
-      currentRoomScene.draw();
-      context.drawImage(canvas, 0, 0);
-      const { measurementLayer } = currentRoomScene;
-      if (measurementLayer && !measurementLayer.hidden) context.drawImage(measurementLayer, 0, 0);
-    } else {
-      const floor = byId('floor-svg');
-      const svg = floor.cloneNode(true);
-      const { width, height } = floor.viewBox.baseVal;
-      capture.width = 1800;
-      capture.height = Math.round(capture.width * height / width);
-      svg.setAttribute('width', capture.width);
-      svg.setAttribute('height', capture.height);
-      const css = Array.from(document.styleSheets).find((sheet) => sheet.href && new URL(sheet.href).pathname === '/planner.css');
-      const style = document.createElementNS(svg.namespaceURI, 'style');
-      style.textContent = Array.from(css.cssRules).filter((rule) =>
-        rule.selectorText && svg.querySelector(rule.selectorText)).map((rule) => rule.cssText).join('\n');
-      svg.style.fontFamily = getComputedStyle(floor).fontFamily;
-      svg.prepend(style);
-      const source = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml;charset=utf-8' });
-      const url = URL.createObjectURL(source);
-      try {
-        const picture = new Image();
-        picture.src = url;
-        await picture.decode();
-        context.fillStyle = '#f4f6ef';
-        context.fillRect(0, 0, capture.width, capture.height);
-        context.drawImage(picture, 0, 0);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
+    const capture = scene ? sceneCaptureCanvas(currentRoomScene) : await floorCaptureCanvas(byId('floor-svg'));
     const png = await new Promise((resolve) => capture.toBlob(resolve, 'image/png'));
     if (!png) throw new Error('PNG');
     downloadFile(png, `롯데캐슬그랑파르크-${views[room]}-${scene ? '3D배치' : '평면도'}-${today()}.png`);

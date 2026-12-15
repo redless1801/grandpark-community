@@ -27,9 +27,11 @@ function recommendationTotal(entry) {
   if (rows.some(({ product }) => product?.price == null) || entry.mat.price == null) return null;
   const sheets = purchaseQuantity(entry.mat);
   const installation = entry.mat.installation;
-  const total = rows.reduce((value, line) => value + linePrice(line), sheets * entry.mat.price + installation);
+  const matShipping = sheets > 0 ? matShippingFee(entry.mat) : 0;
+  const shipping = rows.reduce((value, line) => value + lineShipping(line), matShipping);
+  const total = rows.reduce((value, line) => value + linePrice(line), sheets * entry.mat.price + installation + matShipping);
   const seats = rows.reduce((value, { count, product }) => value + count * (product.seats || 0), 0);
-  return { total, rows, sheets, installation, seats,
+  return { total, rows, sheets, installation, shipping, seats,
     unverified: rows.filter(({ product }) => catalogueDimensions(product).filter(Number.isFinite).length < 3).length };
 }
 
@@ -56,7 +58,7 @@ function buildRecommendations() {
     ...(extras.length === 3 ? extras.map((product) => [product, 1]) : [[other, 3]])];
   const mat = normalizeMat({
     ...state.planner.mat, active: true, vendor: vendor.id, width: vendor.matWidth ?? 100, depth: vendor.matDepth ?? 100,
-    price: vendor.price, installation: vendor.installation ?? 300_000, purchase: null, mode: 'cut',
+    price: vendor.price, installation: vendor.installation ?? 300_000, shipping: null, purchase: null, mode: 'cut',
   });
   return recommendationTemplates.flatMap(({ id, name, tables }) => {
     const choices = tables.map(([productId, count]) => [products.find((product) => product.id === productId), count]);
@@ -75,6 +77,7 @@ function renderRecommendations() {
     const lines = summary.rows.map(({ product, count }) => '<li>' + esc(product.name) + ' × ' + count + '</li>').join('');
     return '<section class="recommendation"><h3>' + esc(entry.name) + '</h3><strong>' + money(summary.total) +
       '</strong><p>스터디룸 ' + summary.seats + '석 · 매트 ' + summary.sheets + '장 · 시공비 ' + money(summary.installation) +
+      (summary.shipping ? ' · 배송비 ' + money(summary.shipping) : '') +
       (summary.unverified ? ' · 규격 추가 확인 ' + summary.unverified + '종' : '') +
       '</p><details><summary>구성 품목 보기</summary><ul>' + lines + '</ul></details><button type="button" class="secondary" data-load-recommendation="' +
       esc(entry.id) + '"' + (summary.total > recommendationBudget ? ' disabled' : '') + '>이 견적 적용</button></section>';

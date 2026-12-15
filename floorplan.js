@@ -110,7 +110,7 @@ const libraryDoorCenter = 734;
 function createPlanner() {
   return {
     mat: { width: 50, depth: 50, door: 105, buffer: 5, mode: 'cut', price: null, installation: 0,
-      purchase: null, active: false, visible: true, vendor: '' },
+      shipping: null, purchase: null, active: false, visible: true, vendor: '' },
     rooms: { library: null, study: null }, photos: { library: '', study: '' },
     designs: { library: [], study: [] },
     roomPhotos: { library: [], study: [] },
@@ -135,6 +135,7 @@ function normalizeMat(old = {}) {
     mode: old.mode === 'whole' ? 'whole' : 'cut',
     price: validInt(old.price, 0, 1_000_000_000, null), purchase: validInt(old.purchase, 0, 9999, null),
     installation: validInt(old.installation, 0, 1_000_000_000, 0),
+    shipping: validInt(old.shipping, 0, 1_000_000_000, null),
     vendor: old.vendor === 'soriana-20t' ? old.vendor : '',
     active: old.active === true, visible: old.visible !== false,
   };

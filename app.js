@@ -148,7 +148,7 @@ function quoteGroup(category) {
       productId: matPlanLine, count: purchaseQuantity(mat), installation: mat.installation,
       product: {
         name: `${vendor ? vendor.name : '시공 매트'} · ${mat.width} × ${mat.depth} cm`,
-        price: mat.price, store: vendor?.store, url: vendor?.url, note: vendor?.note,
+        price: mat.price, shipping: matShippingFee(mat), store: vendor?.store, url: vendor?.url, note: vendor?.note,
         date: vendor?.price === mat.price ? vendor?.date : '',
       },
     });
@@ -156,8 +156,12 @@ function quoteGroup(category) {
   return lines;
 }
 
+function lineShipping(line) {
+  return line.count > 0 ? line.product.shipping ?? 0 : 0;
+}
+
 function linePrice(line) {
-  return (line.product.price ?? 0) * line.count + (line.installation ?? 0);
+  return (line.product.price ?? 0) * line.count + (line.installation ?? 0) + lineShipping(line);
 }
 
 function quotePriceMissing(line) {
@@ -176,6 +180,7 @@ function summarizeQuote(keys) {
   const lines = keys.flatMap(quoteGroup);
   return {
     total: lines.reduce((sum, line) => sum + linePrice(line), 0),
+    shipping: lines.reduce((sum, line) => sum + lineShipping(line), 0),
     missing: lines.filter(quotePriceMissing).length,
     seats: lines.reduce((sum, line) => sum + line.count * (line.product.seats || 0), 0),
   };
@@ -248,6 +253,7 @@ function normalizeProduct(p) {
     id: String(p.id).slice(0, 100), name: String(p.name || '').slice(0, 180),
     store: String(p.store || '').slice(0, 65), url: webUrl(p.url),
     price: Number.isInteger(p.price) && p.price >= 0 && p.price <= 1_000_000_000 ? p.price : null,
+    shipping: validInt(p.shipping, 0, 1_000_000_000, 0),
     category: validCategory(p.category) ? p.category : 'pending', image: imageUrl(p.image || ''),
     seats: Object.hasOwn(studyItems, p.category) ? Math.max(1, Math.min(99, quantity(p.seats, 4))) : 0,
     model: normalizeProductModel(p.model), note: String(p.note || '').slice(0, 300),
@@ -301,13 +307,15 @@ function normalizeState(data) {
 }
 
 function metrics() {
-  const library = totalFor('library');
-  const study = totalFor('study');
+  const library = summarizeQuote(quoteCategories('library'));
+  const study = summarizeQuote(quoteCategories('study'));
+  const fees = [state.planner.mat.active ? '매트 시공비 포함' : '',
+    library.shipping + study.shipping > 0 ? `배송비 ${money(library.shipping + study.shipping)} 포함` : '등록된 금액 기준'].filter(Boolean);
   const includedItems = Object.keys(libraryItems).filter((key) => quoteGroup(key).some((line) => line.count && line.product.price != null)).length;
   const rows = [
-    ['book', '작은도서관 견적', library, `${includedItems}개 품목 가격 반영`],
-    ['desk', '스터디룸 견적', study, studyModes[state.studyMode].label],
-    ['total', '전체 예상 비용', library + study, state.planner.mat.active ? '입력한 매트 시공비 포함 · 배송비 별도' : '상품가 기준 · 배송·설치비 별도'],
+    ['book', '작은도서관 견적', library.total, `${includedItems}개 품목 가격 반영`],
+    ['desk', '스터디룸 견적', study.total, studyModes[state.studyMode].label],
+    ['total', '전체 예상 비용', library.total + study.total, fees.join(' · ')],
   ];
   byId('metrics').innerHTML = rows.map(([kind, label, value, caption]) =>
     `<article class="metric ${kind === 'total' ? 'metric-total' : ''}">
@@ -351,8 +359,9 @@ function productCard(product) {
 function scenarioPrice(product) {
   const seats = product.seats || 4;
   const needed = Math.ceil(8 / seats);
-  const price = product.price === null ? '가격 미확인' : money(product.price * needed);
-  return `<div class="scenario-price"><span>${seats}인용 × ${needed}개</span><strong>${price}</strong></div>`;
+  const shipping = product.shipping ?? 0;
+  const price = product.price === null ? '가격 미확인' : money(product.price * needed + shipping);
+  return `<div class="scenario-price"><span>${seats}인용 × ${needed}개${shipping ? ' · 배송비 포함' : ''}</span><strong>${price}</strong></div>`;
 }
 
 function catalogHead(heading, description, length) {
@@ -438,7 +447,8 @@ function quoteRow(line, categoryLabel = '') {
   const name = esc(product.name);
   const detail = [categoryLabel, product.price == null ? '단가 미확인' : money(product.price),
     product.seats ? `${product.seats}인용` : '',
-    installation === undefined ? '' : `시공비 ${money(installation)}`].filter(Boolean).join(' · ');
+    installation === undefined ? '' : `시공비 ${money(installation)}`,
+    product.shipping ? `배송비 ${money(product.shipping)} / 주문` : ''].filter(Boolean).join(' · ');
   return `<div class="quote-row" data-line="${key}">
     <div><h4>${name}</h4><p>${detail}</p></div>
     <div class="stepper" role="group" aria-label="${name} 수량">
@@ -478,8 +488,9 @@ function quoteSitesMarkup(keys) {
 }
 
 function quoteLinePrice(line) {
-  if (!line.count || line.product.price != null) return money(linePrice(line));
-  return line.installation ? `${money(line.installation)}+` : '미산정';
+  const total = linePrice(line);
+  if (!quotePriceMissing(line)) return money(total);
+  return total ? `${money(total)}+` : '미산정';
 }
 
 function scopeForQuote() {
@@ -488,11 +499,12 @@ function scopeForQuote() {
 
 function quoteDetails() {
   const scope = scopeForQuote();
-  const { missing, seats } = summarizeQuote(quoteCategories(scope));
+  const { missing, seats, shipping } = summarizeQuote(quoteCategories(scope));
   const excluded = missing ? `단가 미확인 ${missing}개 상품 자재비 제외` : '';
+  const delivery = shipping ? `배송비 ${money(shipping)} 포함` : '';
   const details = scope === 'library'
-    ? [excluded, state.planner.mat.active ? '입력한 매트 시공비 포함 · 배송비 별도' : '배송·설치비 별도']
-    : [`현재 ${seats}석 / 목표 8석`, excluded, '옵션·설치비 별도'];
+    ? [excluded, state.planner.mat.active ? '매트 시공비 포함' : '', delivery]
+    : [`현재 ${seats}석 / 목표 8석`, excluded, delivery, '옵션·설치비 별도'];
   return { text: details.filter(Boolean).join(' · '), attention: Boolean(missing || (scope === 'study' && seats !== 8)) };
 }
 
@@ -507,7 +519,7 @@ function quotePanel() {
     </button>
     <div id="quote-body">
     <div class="quote-head"><span class="metric-icon">${icon('total')}</span><div>
-    <h2>${views[scope]} 견적</h2><p>상품 단가 × 수량</p></div>
+    <h2>${views[scope]} 견적</h2><p>상품가 · 시공비 · 배송비</p></div>
     <div class="quote-actions">
       <button type="button" class="secondary quote-export-button" id="recommendations-open">추천 견적</button>
       <button type="button" class="secondary quote-export-button" id="quote-export-open">${icon('download')} 견적 내보내기</button>
@@ -634,6 +646,7 @@ function openEditor(product) {
   byId('product-name').value = product?.name || '';
   byId('product-store').value = product?.store || '';
   byId('product-price').value = product?.price ?? '';
+  byId('product-shipping').value = product?.shipping || '';
   byId('product-category').value = category;
   byId('product-seats').value = product?.seats || 4;
   byId('product-note').value = product?.note || '';
@@ -733,6 +746,7 @@ function addProduct(event) {
   const category = byId('product-category').value;
   const priceValue = byId('product-price').value;
   const price = priceValue === '' ? null : Number(priceValue);
+  const shipping = Number(byId('product-shipping').value);
   const seats = Object.hasOwn(studyItems, category) ? Number(byId('product-seats').value) : 0;
   const name = byId('product-name').value.trim() || `${new URL(url).hostname} 상품 링크`;
   const model = Object.fromEntries(Object.keys(modelDimensions).map((key) => [key, Number(byId(`model-${key}`).value)]));
@@ -743,7 +757,7 @@ function addProduct(event) {
     store: byId('product-store').value.trim() || new URL(url).hostname,
     image: imageUrl(byId('product-image').value.trim() || editor.image),
     note: byId('product-note').value.trim(),
-    price, date: price === null ? '' : price === previous?.price && previous.date ? previous.date : today(),
+    price, shipping, date: price === null ? '' : price === previous?.price && previous.date ? previous.date : today(),
     source: previous?.source || 'added',
     ...(previous?.id === matVendorId ? {
       installation: previous.installation, matWidth: previous.matWidth, matDepth: previous.matDepth,
