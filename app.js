@@ -171,6 +171,21 @@ function matExtraCosts(mat, products = state.products) {
   return mat.extraCosts ?? products.find(({ id }) => id === mat.vendor)?.extraCosts ?? [];
 }
 
+function productsWithMatPrice(mat, products, date = '') {
+  const vendor = products.find(({ id }) => id === mat.vendor);
+  if (!vendor || vendor.price === mat.price) return products;
+  return products.map((product) => product === vendor ?
+    { ...product, price: mat.price, date: mat.price === null ? '' : date } : product);
+}
+
+function reconcileMatProductPrices(mat, products) {
+  const vendor = products.find(({ id }) => id === mat.vendor);
+  const defaultVendor = initial.products.find(({ id }) => id === mat.vendor);
+  // Older saves could keep the original catalogue price in one place and a user edit in the other.
+  if (vendor && mat.price === defaultVendor?.price) mat.price = vendor.price;
+  return productsWithMatPrice(mat, products);
+}
+
 function quoteGroup(category) {
   const lines = quoteItems(category);
   const mat = state.planner.mat;
@@ -319,6 +334,7 @@ function normalizeState(data) {
   if (Object.hasOwn(views, data.view)) result.view = data.view;
   result.panel = ['layout', 'scene'].includes(data.panel) ? data.panel : 'quote';
   result.planner = normalizePlanner(data.planner, result.products);
+  result.products = reconcileMatProductPrices(result.planner.mat, result.products);
   const oldLines = Array.isArray(data.quoteLines) ? data.quoteLines : Object.entries({ ...libraryItems, ...studyItems })
     .filter(([key]) => key !== 'mat' || !result.planner.mat.active)
     .map(([key, item]) => ({
@@ -857,6 +873,7 @@ function addProduct(event) {
   };
   const mat = state.planner.mat;
   const previousMatCosts = mat.extraCosts;
+  const previousMatPrice = mat.price;
   if (previous) {
     const index = state.products.indexOf(previous);
     state.products[index] = product;
@@ -864,13 +881,17 @@ function addProduct(event) {
   } else {
     state.products.unshift(product);
   }
-  if (product.id === mat.vendor) mat.extraCosts = null;
+  if (product.id === mat.vendor) {
+    mat.extraCosts = null;
+    mat.price = product.price;
+  }
   state.view = category === 'pending' ? 'pending' : Object.hasOwn(studyItems, category) ? 'study' : 'library';
   state.panel = 'quote';
   if (state.view === 'study' && state.studyMode !== 'mixed') state.studyMode = category;
   if (!save()) {
     Object.assign(state, before);
     mat.extraCosts = previousMatCosts;
+    mat.price = previousMatPrice;
     setFetchStatus('브라우저 저장 공간이 부족해 상품을 저장하지 못했습니다.', true);
     return;
   }

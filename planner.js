@@ -774,6 +774,8 @@ function saveMatField(input) {
   const mat = state.planner.mat;
   const key = input.id.slice(4);
   if (!Object.hasOwn(mat, key)) return;
+  const previousValue = mat[key];
+  const previousProducts = state.products;
   if (input.type === 'checkbox') mat[key] = input.checked;
   else if (input.tagName === 'SELECT') mat[key] = input.value;
   else if (input.value === '' && ['price', 'purchase'].includes(key)) mat[key] = null;
@@ -781,10 +783,17 @@ function saveMatField(input) {
     if (input.value === '' || !input.validity.valid) return;
     mat[key] = Number(input.value);
   }
+  if (key === 'price') state.products = productsWithMatPrice(mat, state.products, today());
+  if (!save()) {
+    mat[key] = previousValue;
+    state.products = previousProducts;
+    if (input.type === 'checkbox') input.checked = previousValue;
+    else input.value = previousValue ?? '';
+    return;
+  }
   byId('mat-summary').innerHTML = matSummary(mat);
   if (key !== 'price') redrawFloor();
   metrics();
-  save();
 }
 
 function saveMatExtraCosts(event) {
@@ -1247,7 +1256,6 @@ function runPlanAction(action) {
       break;
     }
     case 'auto-quantity':
-      mat.purchase = null;
       byId('mat-purchase').value = '';
       saveMatField(byId('mat-purchase'));
       break;
@@ -1478,6 +1486,7 @@ function loadDesign(room, design) {
   }
   const mat = design.mat ? { ...design.mat, active: design.quote?.matActive ?? state.planner.mat.active } : state.planner.mat;
   state = { ...state, ...quote, planner: { ...state.planner, rooms: { ...state.planner.rooms, [room]: items }, mat } };
+  if (design.mat) state.products = productsWithMatPrice(mat, state.products);
   if (!save()) {
     state = before;
     designStatus('브라우저 저장 공간이 부족해 배치안을 불러오지 못했습니다.', true);

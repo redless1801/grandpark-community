@@ -24,13 +24,15 @@ function recommendationTotal(entry) {
   const rows = entry.lines.map((line) => ({
     ...line, product: state.products.find(({ id }) => id === line.productId),
   }));
-  if (rows.some(({ product }) => product?.price == null) || entry.mat.price == null) return null;
-  const sheets = purchaseQuantity(entry.mat);
-  const matExtras = sheets > 0 ? sumExtraCosts(matExtraCosts(entry.mat)) : 0;
+  const vendor = state.products.find(({ id }) => id === entry.mat.vendor);
+  const mat = vendor ? { ...entry.mat, price: vendor.price } : entry.mat;
+  if (rows.some(({ product }) => product?.price == null) || mat.price == null) return null;
+  const sheets = purchaseQuantity(mat);
+  const matExtras = sheets > 0 ? sumExtraCosts(matExtraCosts(mat)) : 0;
   const extraTotal = rows.reduce((value, line) => value + sumExtraCosts(lineExtraCosts(line)), matExtras);
-  const total = rows.reduce((value, line) => value + linePrice(line), sheets * entry.mat.price + matExtras);
+  const total = rows.reduce((value, line) => value + linePrice(line), sheets * mat.price + matExtras);
   const seats = rows.reduce((value, { count, product }) => value + count * (product.seats || 0), 0);
-  return { total, rows, sheets, extraTotal, seats,
+  return { total, rows, sheets, extraTotal, seats, mat,
     unverified: rows.filter(({ product }) => catalogueDimensions(product).filter(Number.isFinite).length < 3).length };
 }
 
@@ -109,11 +111,12 @@ function bindRecommendations() {
     const button = event.target.closest('[data-load-recommendation]');
     if (!button) return;
     const entry = state.recommendations.find(({ id }) => id === button.dataset.loadRecommendation);
-    if (!entry || !confirm('현재 구매 견적을 이 추천안의 상품과 수량으로 바꿀까요?')) return;
+    const summary = entry && recommendationTotal(entry);
+    if (!summary || summary.total > recommendationBudget || !confirm('현재 구매 견적을 이 추천안의 상품과 수량으로 바꿀까요?')) return;
     const previous = { quoteLines: state.quoteLines, studyMode: state.studyMode, mat: state.planner.mat };
     state.quoteLines = structuredClone(entry.lines);
     state.studyMode = entry.id;
-    state.planner.mat = { ...entry.mat, visible: previous.mat.visible };
+    state.planner.mat = { ...summary.mat, visible: previous.mat.visible };
     if (!save()) {
       state.quoteLines = previous.quoteLines;
       state.studyMode = previous.studyMode;
