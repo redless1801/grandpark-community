@@ -134,10 +134,12 @@ function normalizeMatCosts(old, products) {
   }
   const shipping = validInt(old.shipping, 0, 1_000_000_000, null);
   const installation = legacyInstallationFee(old.installation, old.vendor);
-  if (shipping === null && !installation) return null;
   const inherited = products.find(({ id }) => id === old.vendor)?.extraCosts ?? [];
+  const overridesInstallation = installation > 0 || (validInt(old.installation, 0, 1_000_000_000, null) !== null &&
+    inherited.some(({ name }) => name === '시공비'));
+  if (shipping === null && !overridesInstallation) return null;
   return [
-    ...inherited.filter(({ name }) => !(shipping !== null && name === '배송비') && !(installation && name === '시공비')),
+    ...inherited.filter(({ name }) => !(shipping !== null && name === '배송비') && !(overridesInstallation && name === '시공비')),
     ...(shipping ? [{ name: '배송비', amount: shipping }] : []),
     ...(installation ? [{ name: '시공비', amount: installation }] : []),
   ];
