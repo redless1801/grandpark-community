@@ -122,6 +122,14 @@ body:has(.drawing-card.is-fullscreen-fallback) { overflow: hidden; }
 .furniture-appearance { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 9px; }
 .finish-picker { display: flex; align-items: center; gap: 6px; }
 .finish-picker i { flex: 0 0 17px; height: 17px; background: var(--swatch); border: 1px solid #a7ad9f; border-radius: 4px; }
+.table-colors { display: grid; gap: 8px; max-width: 360px; margin-top: 9px; }
+.table-color-form { display: grid; gap: 4px; }
+.table-color-row { display: grid; grid-template-columns: 36px minmax(65px, 1fr) auto auto; align-items: center; gap: 6px; }
+.table-color-row input { width: 100%; min-width: 0; height: 34px; padding: 4px 6px; border: 1px solid #dbe3d7; border-radius: 6px; background: #fcfdf9; color: var(--text); }
+.table-color-row input[type="color"] { padding: 3px; cursor: pointer; }
+.table-color-row input[type="text"] { font: 12px ui-monospace, monospace; }
+.table-color-row button { min-height: 34px; padding-inline: 6px; }
+.table-color-row button:disabled { opacity: .55; cursor: default; }
 .furniture-color-details { max-width: 360px; margin: 8px 0 0; color: var(--green-dark); font-size: 12px; }
 .furniture-color-details summary { width: fit-content; cursor: pointer; font-weight: 700; padding: 6px 0; }
 .furniture-color-form { display: grid; gap: 8px; margin-top: 6px; }

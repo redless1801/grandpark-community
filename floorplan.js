@@ -186,6 +186,12 @@ function normalizeFurniture(room, items) {
     const finishColor = furnitureHex(item.finishColor);
     if (finishColor) normalized.finishColor = finishColor;
     if (tableShape) normalized.tableShape = tableShape;
+    if (isTable(item.kind)) {
+      const tabletopColor = furnitureHex(item.tabletopColor);
+      const tableLegColor = furnitureHex(item.tableLegColor);
+      if (tabletopColor) normalized.tabletopColor = tabletopColor;
+      if (tableLegColor) normalized.tableLegColor = tableLegColor;
+    }
     if (item.kind === 'shoe') {
       const height = validInt(item.cabinetHeight, shoeHeight.min, shoeHeight.max, null);
       const tiers = validInt(item.cabinetTiers, 1, maxShoeTiers, null);

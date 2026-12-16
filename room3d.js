@@ -63,7 +63,7 @@ function releaseRoomScene() {
 }
 
 function loadRoomEngine() {
-  return engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=9')]).catch((error) => {
+  return engine ??= Promise.all([import('/vendor/three.module.min.js'), import('/room-models.js?v=10')]).catch((error) => {
     engine = undefined;
     throw error;
   });

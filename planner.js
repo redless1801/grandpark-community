@@ -193,6 +193,7 @@ function placedModel(item, model) {
   const modelDepth = sideOn ? item.w : item.h;
   return {
     ...model, color: customColor || model.color, customColor, finish, tableShape: item.tableShape,
+    tabletopColor: item.tabletopColor, tableLegColor: item.tableLegColor,
     exactWidth: Math.ceil(model.w) === modelWidth ? model.w : modelWidth,
     exactDepth: Math.ceil(model.h) === modelDepth ? model.h : modelDepth,
     ...(item.kind === 'shoe' ? {
@@ -415,7 +416,7 @@ function furnitureSvg(item, room, allItems, mat, data, selection) {
   const invalid = !furnitureFits(room, item, allItems, mat);
   const font = room === 'library' ? 15 : 11;
   const width = Math.min(item.w, item.h);
-  const color = model.finish?.color || model.customColor || type.color;
+  const color = model.tabletopColor || model.finish?.color || model.customColor || type.color;
   const luminance = [1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16));
   const dark = .213 * luminance[0] + .715 * luminance[1] + .072 * luminance[2] < 125;
   const ellipse = isTable(item.kind) && (model.tableShape === 'round' || (!model.tableShape && model.shape === 'oval'));
@@ -621,6 +622,42 @@ function choosePalettePoint(event, plane) {
     clamp(1 - (event.clientY - bounds.top) / bounds.height));
 }
 
+function tableColorControls(item, appearance) {
+  const study = item.kind === 'studytable';
+  const top = appearance.finish?.color || furnitureHex(appearance.color) || (study ? '#9c795f' : '#bfae99');
+  const legs = appearance.finish?.color || (appearance.material === 'plastic' ? top :
+    furnitureHex(appearance.frame) || (study ? '#30363a' : '#c6aa89'));
+  const fields = [
+    { key: 'tabletopColor', id: 'tabletop', label: '상판 색상', fallback: top },
+    { key: 'tableLegColor', id: 'table-legs', label: '다리 색상', fallback: legs },
+  ];
+  return `<div class="table-colors" role="group" aria-label="테이블 부분별 색상">
+    ${fields.map(({ key, id, label, fallback }) => {
+      const color = item[key] || fallback;
+      return `<form class="table-color-form" data-table-color="${key}" aria-labelledby="${id}-color-label">
+        <label class="plan-field" id="${id}-color-label" for="${id}-hex">${label}</label>
+        <div class="table-color-row">
+          <input id="${id}-picker" name="picker" type="color" value="${color}" aria-label="${label} 팔레트">
+          <input id="${id}-hex" name="hex" type="text" value="${color}" maxlength="7" autocomplete="off" spellcheck="false"
+            aria-label="${label} HEX" pattern="#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})" required>
+          <button id="${id}-apply" class="secondary" type="submit" aria-label="${label} 적용">적용</button>
+          <button class="text-button" type="submit" value="reset" formnovalidate aria-label="${label} 기본값" ${item[key] ? '' : 'disabled'}>기본값</button>
+        </div>
+      </form>`;
+    }).join('')}
+  </div>`;
+}
+
+function saveTableColor(form, color, focusId) {
+  const item = selectedItem();
+  const key = form.dataset.tableColor;
+  if (!item || !isTable(item.kind) || !['tabletopColor', 'tableLegColor'].includes(key)) return;
+  const next = { ...item };
+  if (color) next[key] = color;
+  else delete next[key];
+  if (replaceFurniture(item, next)) byId(focusId)?.focus({ preventScroll: true });
+}
+
 function furnitureInspector(room) {
   const item = plannerItems().find((furniture) => furniture.id === selectedFurniture[room]);
   if (!item) return '<p class="plan-note">배치 화면에서 가구를 선택하면 모양, 색상, 치수를 조정할 수 있습니다.</p>';
@@ -663,6 +700,7 @@ function furnitureInspector(room) {
         </div>
       </label>
     </div>
+    ${isTable(item.kind) ? tableColorControls(item, appearance) : ''}
     ${furnitureColorControls(color)}
     ${cabinet ? '<p class="plan-note">뒤판이 있고 앞이 열린 신발장</p>' : ''}
     <form id="furniture-size" class="inspector-form">
@@ -1546,6 +1584,12 @@ function bindPlanner() {
   });
   workspace.addEventListener('input', (event) => {
     const input = event.target;
+    if (input.form?.matches('.table-color-form')) {
+      if (input.name === 'picker') input.form.elements.hex.value = input.value;
+      const color = furnitureHex(input.value);
+      if (input.name === 'hex' && color) input.form.elements.picker.value = color;
+      return;
+    }
     if (input.id.startsWith('mat-')) saveMatField(input);
     if (input.id === 'furniture-color-hue') {
       const { saturation, value } = byId('furniture-color-plane').dataset;
@@ -1563,6 +1607,11 @@ function bindPlanner() {
   });
   workspace.addEventListener('change', (event) => {
     const input = event.target;
+    if (input.name === 'picker' && input.form?.matches('.table-color-form')) {
+      const color = furnitureHex(input.value);
+      if (color) saveTableColor(input.form, color, input.id);
+      return;
+    }
     if (input.id === 'plan-furniture') {
       selectedFurniture[state.view] = input.value;
       redrawFloor();
@@ -1612,6 +1661,15 @@ function bindPlanner() {
     if (Object.hasOwn(mat, key)) input.value = mat[key] ?? '';
   });
   workspace.addEventListener('submit', (event) => {
+    if (event.target.matches('.table-color-form')) {
+      event.preventDefault();
+      const { hex } = event.target.elements;
+      const color = furnitureHex(hex.value);
+      if (event.submitter?.value === 'reset' || color) {
+        saveTableColor(event.target, event.submitter?.value === 'reset' ? '' : color, hex.id);
+      }
+      return;
+    }
     if (event.target.id === 'mat-extra-cost-form') {
       saveMatExtraCosts(event);
       return;

@@ -24,7 +24,7 @@ const guideSteps = [
   { view: 'library', panel: 'scene', target: '.scene-toolbar', title: '3D 가구 이동과 시점 조작',
     description: '왼쪽 버튼으로 가구를 끌거나 빈 바닥에서 시점을 회전하세요. 오른쪽 버튼으로 끌거나 3D 화면을 선택한 뒤 방향키를 누르면 화면이 이동합니다.' },
   { view: 'library', panel: 'scene', target: '#furniture-inspector', select: 'kidtable', title: '가구 모양·색상·치수',
-    description: '가구를 선택하면 배치 상품, 테이블의 원형·사각형, 색상·원목 마감, 치수를 변경할 수 있습니다. 색상은 팔레트나 HEX 코드로 세부 조정하세요. 치수를 키우면 자리가 있는 쪽으로 주변 가구가 밀립니다.' },
+    description: '가구를 선택하면 모양, 색상·원목 마감과 치수를 바꿀 수 있습니다. 테이블의 상판과 다리 색은 각각 팔레트나 HEX 코드로 고르세요. 치수를 키우면 자리가 있는 쪽으로 주변 가구가 밀립니다.' },
   { view: 'library', panel: 'scene', target: '#furniture-inspector', select: 'shoe', title: '신발장 설정과 견적 반영',
     description: '신발장을 고르면 높이와 선반 단수를 조절할 수 있습니다. 견적 반영을 누르면 견적 수량에 맞춰 가구를 추가하거나 제거합니다.' },
   { view: 'library', panel: 'scene', target: '#add-furniture-kind', select: 'stool', title: '책장·벤치에 소품 놓기',

@@ -351,20 +351,24 @@ function table(parent, w, d, kind, palette, model, finish) {
   const study = kind === 'studytable';
   const height = model.height ? metres(model.height) : study ? .735 : .34;
   const thickness = Math.min(study ? .045 : .035, height / 4);
-  const frame = finish || (model.frame ? solid(model.frame) : study ? palette.frame : palette.edge);
-  const surface = finish || (['plastic', 'laminate'].includes(model.material) && model.color ? solid(model.color) : palette.wood);
+  const plastic = model.material === 'plastic';
+  const needsDefaultTop = !model.tabletopColor || (plastic && !model.tableLegColor);
+  const defaultTop = needsDefaultTop ? finish ||
+    ((plastic || model.material === 'laminate') && model.color ? solid(model.color) : palette.wood) : null;
+  const surface = model.tabletopColor ? solid(model.tabletopColor) : defaultTop;
+  const frame = model.tableLegColor ? solid(model.tableLegColor) : (study || !plastic) &&
+    (finish || (model.frame ? solid(model.frame) : study ? palette.frame : palette.edge));
+  const legMaterial = plastic && !model.tableLegColor ? defaultTop : frame;
   const rounded = model.tableShape === 'round' || (!model.tableShape && model.shape === 'oval');
   const leg = Math.min(.047, w / 6, d / 6);
-  if (rounded) roundTop(parent, surface, w, d, thickness, height - thickness / 2);
-  else addBox(parent, surface, 0, height - thickness / 2, 0, w, thickness, d);
+  const top = rounded ? roundTop(parent, surface, w, d, thickness, height - thickness / 2) :
+    addBox(parent, surface, 0, height - thickness / 2, 0, w, thickness, d);
+  top.name = 'tabletop';
   for (const x of [-1, 1]) for (const z of [-1, 1]) {
     const insetX = rounded ? w * .28 : Math.max(leg / 2, w / 2 - .074);
     const insetZ = rounded ? d * .28 : Math.max(leg / 2, d / 2 - .065);
-    if (model.material === 'plastic') {
-      addBox(parent, surface, x * insetX, (height - thickness) / 2, z * insetZ, leg * 1.55, height - thickness, leg * 1.55);
-    } else {
-      addBox(parent, frame, x * insetX, (height - thickness) / 2, z * insetZ, leg, height - thickness, leg);
-    }
+    const legWidth = plastic ? leg * 1.55 : leg;
+    addBox(parent, legMaterial, x * insetX, (height - thickness) / 2, z * insetZ, legWidth, height - thickness, legWidth).name = 'table-leg';
   }
   if (study) addBox(parent, frame, 0, height - thickness - .026, 0, w * .78, .051, Math.min(d * .7, .074));
   if (model.power) {
@@ -713,6 +717,7 @@ export function buildFurniture(item, type, model = {}) {
   for (const mat of Object.values(palette)) {
     if (!used.has(mat)) { mat.map?.dispose(); mat.dispose(); }
   }
+  if (finish && !used.has(finish)) { finish.map?.dispose(); finish.dispose(); }
   group.userData.furnitureId = item.id;
   group.userData.productId = item.productId || '';
   return group;
